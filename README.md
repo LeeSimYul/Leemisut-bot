@@ -78,10 +78,11 @@
 |---|---|
 | `/수어동기화` | 검색어(쉼표로 최대 5개)로 수어사전 Open API에서 자료를 받아 저장합니다. 저장하지 않고 결과만 보는 미리보기 모드를 지원합니다. |
 | `/수어전체동기화` | 일상생활수어 전체를 페이지 단위로 순회하며 DB를 구축합니다. 진행률이 실시간으로 표시됩니다. |
-| `/수어삭제` | 잘못 저장된 단어를 삭제합니다. 자동완성을 지원하며, 동음이의어가 함께 지워지면 무엇이 지워졌는지 알려 줍니다. |
+| `/수어삭제` | 잘못 저장된 단어 **하나**를 지웁니다. 자동완성 후보(동음이의어는 `단어 (분류 · 뜻)` 으로 구분)에서 고르면, 함께 사라질 단어장 · 오답노트 수를 보여 준 뒤 **[삭제] 버튼을 눌러야** 지웁니다. (60초 안에 누르지 않으면 취소 · 누가 무엇을 지웠는지 로그에 남음) |
 | `/수어목록` | 저장된 단어 전체 또는 검색 결과를 **10개씩 페이지 버튼**으로 확인합니다. |
+| `/상태` | 봇 가동 상태를 한눈에 봅니다. 코드 버전 · 켜진 시간 · 지연, **헬스비트**(마지막 기록 시각), DB 연결, Cog 로드, 사진 서버 차단기. |
 
-> 🔐 `/수어동기화` · `/수어전체동기화` · `/수어삭제` 는 **서버 관리자 권한 + `ADMIN_USER_IDS` 목록** 2중 검증을 모두 통과해야 실행됩니다. `/수어목록` 은 서버 관리자 권한만 확인합니다.
+> 🔐 관리자 명령어는 모두 **서버 관리자 권한 + `ADMIN_USER_IDS` 목록** 2중 검증을 통과해야 실행되고, 일반 멤버의 명령어 목록에는 아예 보이지 않습니다. (서버 설정 → 연동 → 이미숫 에서 역할별로 다시 열 수 있습니다)
 
 ## 🌈 문장 수어 참여 가이드라인
 
@@ -97,7 +98,7 @@ VRChat 한국수어교실은 누구나 함께 배우는 **비영리 스터디 �
 - 🧑‍🏫 **참고 예시 · 표현 팁은 학습용 초안입니다.** 지역 · 사람마다 표현이 다양하므로 수업에서는 강사님의 안내를 우선해 주세요. 문장과 팁은 `utils/sentence_seed.py` 에서 고칠 수 있습니다.
 - 🎁 참여 보상(하루 첫 제출 +10 pt · +15 exp)은 하루 한 번뿐이라, 몇 번을 제출하든 보상보다 토론이 중심이 되도록 했습니다.
 
-## 🗓️ 스프린트별 업데이트 (Sprint 1 ~ 3)
+## 🗓️ 스프린트별 업데이트 (Sprint 1 ~ 4)
 
 ### Sprint 1 · 복습과 안정성
 - 📒 **`/오답노트` · `/복습퀴즈`**: 틀린 단어(시간 초과 포함)를 자동으로 모으고, 많이 틀린 순서로 다시 풀어 해결(마스터)합니다. `/수어퀴즈` 는 30% 확률로 오답노트 단어를 복습 문제로 냅니다.
@@ -118,6 +119,15 @@ VRChat 한국수어교실은 누구나 함께 배우는 **비영리 스터디 �
   - 봇을 다시 켜도 예전 카드의 버튼이 그대로 동작합니다. (`discord.ui.DynamicItem`)
 - 🔍 **`/수어검색` 스마트 검색**: 정확히 같은 단어가 1개면 바로 상세 카드, 동음이의어 · 다의어는 분야별 선택 메뉴, 검색어가 들어간 단어는 선택 메뉴, 결과가 없으면 국립국어원 한국수어사전 검색 링크를 보여 줍니다. 표제어의 동의어로도 찾습니다.
 - 🔤 **동의어 저장**: 수어사전 표제어에 함께 적힌 다른 이름(`고맙다,감사` 의 `감사`)을 `sign_words.aliases` 에 저장해 단어 찾기 정확도를 높였습니다. VM 에서 수어 API 가 안 될 때는 국내 PC 에서 `scripts/sync_db_local.py` 로 동기화합니다.
+
+### Sprint 4 · 안전망 (점검 · 안정화)
+- 💾 **매일 DB 백업 · 복구 훈련**: `scripts/backup_db.py` 가 운영 DB 를 `pg_dump` 로 받아 목차까지 확인하고 14일치를 보관합니다. `systemd` 타이머로 매일 새벽 4시 17분에 돌고, 실패하면 관리 채널에 알립니다. `--restore` 로 빈 시험용 DB 에 되살려 행 수를 확인할 수 있습니다. PC 동기화(`sync_db_local.py`)도 저장 직전 단어 표를 스냅샷으로 남깁니다.
+- 🩺 **헬스비트 · 데드맨 스위치 · `/상태`**: 봇이 5분마다 `bot_health` 에 살아 있음을 기록하고, 모두 정상일 때만 바깥 감시 서비스(`HEALTHCHECK_URL`)에 핑을 보냅니다. 핑이 끊기면 감시 서비스가 알려 줍니다. 시작 · Cog 로드 실패 · DB 기록 연속 실패는 관리 채널 웹훅(`ALERT_WEBHOOK_URL`)으로 알립니다.
+- 🗄️ **운영 DB 필수화**: `REQUIRE_DATABASE_URL=1` 이면 `DATABASE_URL` 없이 시작하지 않습니다. (로컬 SQLite 로 조용히 켜져 포인트가 '초기화된 것처럼' 보이는 사고 방지) 빈 DB 에 더미 단어도 넣지 않습니다.
+- 🧷 **명령어 동기화 가드 · 정상 종료**: Cog 가 하나라도 로드에 실패하면 슬래시 명령어 동기화를 건너뛰어, 그 Cog 의 명령어가 디스코드 목록에서 지워지지 않게 합니다. `systemd` 의 종료 신호(SIGTERM)를 받으면 봇과 DB 연결을 정리하고 끝냅니다.
+- 🔐 **권한 최소화**: 특권 인텐트(메시지 내용 · 멤버 목록)와 접두사 명령어(`!help`)를 쓰지 않습니다. 관리자 명령어는 일반 멤버 목록에서 숨기고, `/수어삭제` 는 단어 ID 로 한 건만 확인 후 지웁니다.
+- ⚡ **퀴즈 선응답 · DB 타임아웃**: 퀴즈 버튼을 누르면 DB 기록보다 먼저 응답해 3초 만료(10062)를 막고, DB 연결 · 대기에 10초 상한을 둬 한쪽이 멈춰도 봇 전체가 묶이지 않게 했습니다.
+- ✅ **테스트 · CI**: `tests/` (pytest) 와 GitHub Actions 로 문법 · 린트 · 테스트 · 의존성 취약점을 매번 확인하고, 라이브러리는 취약점이 고쳐진 버전 이상 · 다음 주 버전 미만으로 묶었습니다. (Dependabot 주간 PR)
 
 ## 🧠 기술적 특징 (Technical Highlights)
 
@@ -162,21 +172,23 @@ VRChat 한국수어교실은 누구나 함께 배우는 **비영리 스터디 �
   `quiz_logs`(퀴즈 풀이 기록) · `user_quiz_notes`(오답노트) · `user_bookmarks`(단어장) 테이블로 유저별 학습 이력을 관리합니다. 오답노트는 `UNIQUE(user_id, word_id)` 로 단어당 한 줄만 두고 틀릴 때마다 횟수를 쌓으며, 보상 상한 확인 · 오답 누적 · 복습 해결 판정을 SQL 한 문장(조건부 UPDATE · UPSERT)으로 처리합니다. PostgreSQL 에서는 보상 트랜잭션마다 유저 행을 먼저 잠가, 같은 유저가 여러 문제를 동시에 맞혀도 상한을 넘겨 지급되지 않습니다. 기존 DB는 봇 시작 시 데이터를 유지한 채 자동으로 마이그레이션됩니다.
 
 ## 🛠️ 기술 스택 (Tech Stack)
-- **Language**: Python 3.12+
+- **Language**: Python 3.11+ 권장 (3.10 동작 · CI 는 3.10 · 3.13 에서 확인)
 - **Framework**: `discord.py` v2.x (Slash Commands, Discord UI Components)
 - **Database**: `asyncpg` (Cloud PostgreSQL · Supabase / Neon) · `aiosqlite` (로컬 Fallback, WAL mode)
 - **Network / Config**: `aiohttp`, `python-dotenv`
-- **Infra**: Oracle Cloud Always Free Ubuntu VM (`systemd` 상시 서비스) · Supabase PostgreSQL
+- **Infra**: Oracle Cloud Always Free Ubuntu VM (`systemd` 상시 서비스 · 백업 타이머) · Supabase PostgreSQL
+- **Quality**: `pytest` · `ruff` · GitHub Actions CI · `pip-audit` · Dependabot
 - **Open API**: 국립국어원 한국수어사전 / 문화공공데이터광장 API
 > 본 프로젝트는 국립국어원(한국수어사전) 및 문화공공데이터광장의 Open API 데이터를 활용하여 제작되었습니다.
 
 ## 🗂️ 프로젝트 구조
 ```text
 Leemisut-bot/
-├── main.py                # 엔트리 포인트 (Cog 자동 로드 · DB 연결 · 슬래시 명령어 동기화)
+├── main.py                # 엔트리 포인트 (Cog 자동 로드 · DB 연결 · 동기화 가드 · 헬스비트 · 정상 종료)
 ├── database.py            # DB 계층 (PostgreSQL · SQLite 이중 지원 · 스키마 · 캐시 · 퀴즈 기록 · 오답노트 · 단어장)
 ├── migrate_to_cloud.py    # 로컬 SQLite ➔ 클라우드 PostgreSQL 데이터 이전 스크립트
 ├── scripts/
+│   ├── backup_db.py             # 운영 DB 백업 · 목차 확인 · 오래된 덤프 정리 · 복구 훈련(--restore)
 │   ├── sync_db_local.py         # 수어사전 전체 동기화를 PC 에서 실행 (VM 에서 수어 API 가 안 될 때)
 │   ├── bulk_download_images.py  # 수형 사진 일괄 다운로드 (국내 PC ➔ 압축 ➔ VM 디스크 캐시)
 │   └── inspect_sign_images.py   # 수어 API 의 signImages 에 무엇이 오는지 확인 (DB 는 건드리지 않음)
@@ -184,9 +196,10 @@ Leemisut-bot/
 │   ├── general.py         # /안녕 · /내정보
 │   ├── sign_language.py   # /오늘의수어 · /수어검색 · /수어퀴즈 · /오답노트 · /복습퀴즈 · /단어장저장 · /수어단어장
 │   ├── sentences.py       # /문장수어 (문장 카드 · 수어문 모달 · 토론 스레드 · 참고 예시 · 관련 단어 · 내가 쓴 단어)
-│   └── admin.py           # /수어동기화 · /수어전체동기화 · /수어삭제 · /수어목록 (관리자)
+│   └── admin.py           # /수어동기화 · /수어전체동기화 · /수어삭제 · /수어목록 · /상태 (관리자)
 ├── utils/
 │   ├── ksl_api.py         # 수어사전 Open API 클라이언트 (수집 · 검증 필터)
+│   ├── runtime.py         # 운영 안전장치 (켜기/끄기 값 · 운영 DB 필수화 · 코드 버전 · 알림 웹훅 · 감시 핑)
 │   ├── media.py           # 미디어 주소 다듬기 (https 변환 · 검증) · 링크 버튼 · 400 거절 시 재전송
 │   ├── paginator.py       # SignPaginatorView (공용 페이지 버튼 UI)
 │   ├── rewards.py         # 보상 밸런스 (포인트 · 경험치 · 일일 상한선)
@@ -194,11 +207,16 @@ Leemisut-bot/
 │   ├── word_index.py      # 낱말 → 사전 단어 색인 (대표 단어명 · 다른 이름 · -하다 형태)
 │   └── hangul.py          # 한글 조사 고르기 ('무엇'을 · '배'가)
 ├── sql/
-│   └── schema_postgres.sql  # 클라우드 DB 테이블 생성 DDL (Supabase · Neon SQL 편집기용)
+│   ├── schema_postgres.sql  # 클라우드 DB 테이블 생성 DDL (Supabase · Neon SQL 편집기용)
+│   └── revoke_public_api.sql  # Supabase 공개 API 권한 회수 (백업 후 관리자 승인 하에 실행)
+├── deploy/                # systemd 기준본: leemisut.service · leemisut-backup.service · leemisut-backup.timer
+├── tests/                 # pytest (DB · 안전장치 · 백업 · 봇 조립) - 디스코드 · 운영 DB 에 접속하지 않음
+├── .github/               # CI (컴파일 · ruff · pytest · pip-audit) · Dependabot
 ├── assets/                # 프로필 이미지
 ├── data/                  # 로컬 SQLite DB (DATABASE_URL 이 없을 때) · cache/images/ 수형 사진 캐시 (자동 생성 · Git 제외)
 ├── .env.example           # 환경 변수 예시
-└── requirements.txt
+├── requirements.txt       # 운영 라이브러리 (취약점 수정 버전 이상 · 다음 주 버전 미만)
+└── requirements-dev.txt   # 개발 · CI 용 (pytest · ruff)
 ```
 
 ## 🚀 실행 가이드 (로컬 · 개발용)
@@ -206,8 +224,8 @@ Leemisut-bot/
 > 🖥️ 실제 서버에서 24시간 돌리는 방법은 아래 [운영 환경](#️-운영-환경-oracle-cloud-vm) 을 봐 주세요.
 
 ### 0. 준비물
-- **Python 3.12 이상**
-- **디스코드 봇 토큰**: [Discord Developer Portal](https://discord.com/developers/applications)에서 봇을 만든 뒤, **Bot → Privileged Gateway Intents** 에서 `MESSAGE CONTENT` 와 `SERVER MEMBERS` 를 켜 주세요. 서버에 초대할 때는 `bot` · `applications.commands` 권한 범위(scope)가 필요합니다.
+- **Python 3.11 이상 권장** (3.10 도 동작하지만 Pillow 최신 보안 패치를 받으려면 3.11 이상이 필요합니다)
+- **디스코드 봇 토큰**: [Discord Developer Portal](https://discord.com/developers/applications)에서 봇을 만들어 주세요. Sprint 4부터 **특권 인텐트(Privileged Gateway Intents)는 쓰지 않으므로** `MESSAGE CONTENT` · `SERVER MEMBERS` 는 꺼 두면 됩니다. 서버에 초대할 때는 `bot` · `applications.commands` 권한 범위(scope)가 필요합니다.
   `/문장수어` 토론 스레드를 위해 봇 역할에 **공개 스레드 만들기 · 스레드에서 메시지 보내기** 권한도 주세요. (없으면 카드에 답장으로 올립니다)
 - **(동기화용) 수어 API 인증키**: [문화공공데이터광장](https://www.culture.go.kr/data)에서 발급받은 인증키가 있어야 `/수어동기화` · `/수어전체동기화` 로 실제 자료를 받아올 수 있습니다.
 
@@ -273,21 +291,69 @@ python main.py
 |---|---|
 | 서버 | Oracle Cloud Always Free · Ubuntu (`~/Leemisut-bot`) |
 | 실행 | `systemd` 서비스 `leemisut` (부팅 시 자동 시작 · 비정상 종료 시 자동 재시작) |
-| 데이터베이스 | Supabase PostgreSQL (Session Pooler · 6543) |
+| 데이터베이스 | Supabase PostgreSQL (Transaction Pooler · 6543 / 백업은 같은 호스트의 Session Pooler · 5432) |
 | 파이썬 | 저장소 안의 가상환경 `venv` |
+| 서비스 설정 | 저장소의 `deploy/leemisut.service` 가 기준본입니다 |
+| 백업 | `leemisut-backup.timer` 가 매일 04:17(KST) `scripts/backup_db.py` 실행 → `backups/` (14일 보관) |
+| 감시 | 5분마다 헬스비트(`bot_health`) · 바깥 감시 핑(`HEALTHCHECK_URL`) · 관리 채널 알림(`ALERT_WEBHOOK_URL`) |
 
 ### 서버 업데이트 · 배포
-코드를 고쳐 GitHub `main` 에 올린 뒤, VM에서 **이 한 줄**이면 반영됩니다.
+코드를 고쳐 GitHub `main` 에 올리고 **CI 가 초록색(✅)인지 확인한 뒤**, VM에서 반영합니다. 배포 전에 지금 버전을 태그로 표시해 두면 문제가 생겼을 때 바로 되돌릴 수 있습니다.
 
 ```bash
-cd ~/Leemisut-bot && git pull && sudo systemctl restart leemisut
+cd ~/Leemisut-bot && git tag -f before-deploy && git pull && venv/bin/pip install -r requirements.txt && sudo systemctl restart leemisut
 ```
 
-패키지가 늘었을 때만 중간에 설치를 한 번 끼워 주세요.
+반영 뒤에는 로그의 `🏷️ 코드 버전: xxxxxxx` 가 GitHub 의 최신 커밋과 같은지, 디스코드에서 `/상태` 가 `정상` 인지 확인해 주세요.
+
+### 롤백 (이전 버전으로 되돌리기)
+새 버전에서 문제가 생기면 배포 전에 붙여 둔 태그로 돌아갑니다. (코드만 되돌리며 DB 는 그대로입니다)
 
 ```bash
-cd ~/Leemisut-bot && git pull && venv/bin/pip install -r requirements.txt && sudo systemctl restart leemisut
+cd ~/Leemisut-bot && git checkout before-deploy && venv/bin/pip install -r requirements.txt && sudo systemctl restart leemisut
 ```
+
+원인을 고쳐 `main` 에 다시 올린 뒤에는 `git checkout main && git pull` 로 돌아오면 됩니다. 롤백 중에는 `/상태` 의 버전이 태그의 커밋으로 보입니다.
+
+### 서비스 · 백업 타이머 설치 (처음 한 번)
+저장소의 `deploy/` 에 있는 systemd 설정을 VM 에 깝니다. VM 사용자 이름이 `ubuntu` 가 아니거나 저장소 위치가 다르면 파일 안의 `User` · 경로를 먼저 고쳐 주세요.
+
+```bash
+systemctl cat leemisut                                    # 지금 설정과 비교
+sudo cp deploy/leemisut.service deploy/leemisut-backup.service deploy/leemisut-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart leemisut
+sudo systemctl enable --now leemisut-backup.timer
+systemctl list-timers leemisut-backup                     # 다음 실행 시각 확인
+```
+
+### 백업 · 복구 훈련
+백업에는 서버(PostgreSQL 17)보다 낮지 않은 `pg_dump` 가 필요합니다. 우분투 기본 저장소의 버전이 낮으면 PostgreSQL 공식(PGDG) 저장소에서 `postgresql-client-17` 을 설치해 주세요.
+
+```bash
+sudo apt install -y postgresql-common && sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+sudo apt install -y postgresql-client-17
+cd ~/Leemisut-bot && venv/bin/python scripts/backup_db.py          # 지금 한 번 백업 → backups/leemisut_<시각>.dump
+venv/bin/python scripts/backup_db.py --verify backups/leemisut_<시각>.dump   # 목차 확인
+journalctl -u leemisut-backup -n 30                                 # 타이머 실행 결과
+```
+
+**복구 훈련(분기에 한 번 권장)**: 빈 시험용 DB 에 덤프를 되살려 테이블별 행 수를 확인합니다. 운영 DB(`DATABASE_URL` 과 같은 곳)를 대상으로 주면 스크립트가 거부합니다.
+
+```bash
+# 예: Docker 가 있는 PC 에서 시험용 PostgreSQL 17 을 잠깐 띄워 복구
+docker run -d --name restore-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17
+python scripts/backup_db.py --restore backups/leemisut_<시각>.dump --target postgresql://postgres:test@localhost:55432/postgres
+docker rm -f restore-test
+```
+
+> 💡 실제 사고 때는 새 Supabase 프로젝트(또는 빈 DB)에 `--restore` 로 되살려 행 수를 확인한 뒤, `.env` 의 `DATABASE_URL` 을 그쪽으로 바꾸고 봇을 다시 켜는 방식을 권합니다.  
+> ⚠️ `backups/` 에는 유저 기록이 담겨 있어 Git 에 올라가지 않습니다. VM 이 사라지면 백업도 함께 사라지므로, 가끔 덤프 한 개를 운영자 PC 등 다른 곳에도 보관해 주세요.
+
+### 헬스비트 · 알림 · 감시
+- `.env` 에 `ALERT_WEBHOOK_URL`(관리 채널 웹훅)을 넣으면 **시작 · Cog 로드 실패 · SQLite 로 켜짐 · DB 기록 3회 연속 실패(약 15분) · 백업 실패**를 알려 줍니다.
+- `HEALTHCHECK_URL` 에 바깥 감시 서비스(예: healthchecks.io, 주기 5분 · 유예 10분)의 핑 주소를 넣으면, 봇이 **디스코드에 붙어 있고 · DB 에 기록했고 · Cog 실패가 없을 때만** 5분마다 핑을 보냅니다. VM 이 꺼지거나 봇이 멈추면 핑이 끊겨 감시 서비스가 알려 줍니다.
+- 디스코드에서 `/상태` 로 마지막 헬스비트 · DB 연결 · 사진 서버 상태를 바로 볼 수 있습니다.
 
 ### 상태 확인 · 문제 해결
 
@@ -302,10 +368,11 @@ journalctl -u leemisut -f
 로그를 실시간으로 봅니다. (`Ctrl+C` 로 빠져나옵니다) 시작할 때 아래 순서로 나오면 정상입니다.
 
 ```text
+🏷️ 코드 버전: xxxxxxx
 🗄️ DB 연결 완료: PostgreSQL aws-0-xxxx.pooler.supabase.com:6543/postgres · 풀러(prepared statement 끔)
 🖼️ 수형 이미지: 대표 사진 N개 · 이미지 목록(삽화) K개 / 전체 M개
 🔐 봇 관리자 1명 등록 (ADMIN_USER_IDS)
-🧩 Cog 로드 완료: cogs.admin / cogs.general / cogs.sign_language
+🧩 Cog 로드 완료: cogs.admin / cogs.general / cogs.sentences / cogs.sign_language
 🔗 전역 슬래시 명령어 15개 동기화
 ✨ 수어 연구학 조교 이미숫(이)가 성공적으로 디스코드에 접속했습니다!
 ```
@@ -313,6 +380,9 @@ journalctl -u leemisut -f
 | 증상 | 확인할 것 |
 |---|---|
 | `status=1/FAILURE` 로 계속 재시작 | VM의 `.env` 가 비었거나 값이 잘못됨. `.env` 는 Git에 올라가지 않으므로 서버에서 직접 채워야 합니다 |
+| `❌ REQUIRE_DATABASE_URL=1 인데 .env 에 DATABASE_URL 이 없습니다` | 운영 DB 주소가 빠졌습니다. `.env` 의 `DATABASE_URL` 을 확인해 주세요. 일부러 로컬 SQLite 로 켜려면 `REQUIRE_DATABASE_URL=0` |
+| `🚫 Cog 로드 실패(...)가 있어 슬래시 명령어 동기화를 건너뜁니다` | 바로 위의 `❌ Cog 로드 실패` 오류를 고쳐 다시 켜 주세요. 그 사이 디스코드 목록에는 예전 명령어가 그대로 남아 있습니다 (누르면 오류). `/상태` 의 Cog 칸에도 표시됩니다 |
+| `💔 헬스비트를 DB 에 기록하지 못했습니다` | DB 연결 문제입니다. Supabase 상태 페이지 · VM 네트워크를 확인해 주세요. 3번 이어지면 관리 채널로 알림이 갑니다 |
 | `⚠️ 디스코드 접속이 끊겼습니다(N번째 시도)` | 디스코드 · 네트워크 일시 장애. 봇이 스스로 다시 붙으므로 기다리면 됩니다 |
 | `❌ 디스코드가 토큰을 거부했습니다` | `DISCORD_TOKEN` 오타 · 따옴표 · 재발급 여부 확인 |
 | 슬래시 명령어가 `10062` 로 실패 · `응답할 수 없는 상호작용` · `이미 다른 곳에서 응답한 상호작용` 로그 | 같은 토큰으로 **다른 PC에서도 봇이 켜져 있는지** 확인 (한 번에 한 곳만). VM 서비스를 멈춘 뒤에도 봇이 명령어에 답하면 다른 곳에서 켜져 있는 것입니다. 찾기 어려우면 개발자 포털에서 토큰을 재발급하고 VM `.env` 에만 넣어 주세요 |
@@ -496,10 +566,11 @@ python migrate_to_cloud.py --verify-only
 > 💡 대량 삽입은 **직접 연결(5432)** 주소를 권합니다. 풀러(6543)로도 동작하지만, 풀러 뒤에서는 대량 삽입이 불안정할 수 있습니다.
 
 ### 4. 비상 롤백 (Fallback)
-클라우드가 점검 중이거나 인터넷이 안 될 때는 `.env` 의 한 줄만 주석 처리하면 **곧바로 로컬 SQLite 로 되돌아갑니다.**
+클라우드가 점검 중이거나 인터넷이 안 될 때는 `.env` 의 `DATABASE_URL` 을 주석 처리하면 **곧바로 로컬 SQLite 로 되돌아갑니다.** 운영 VM 에서 `REQUIRE_DATABASE_URL=1` 로 막아 두었다면 그 값도 잠시 `0` 으로 바꿔야 켜집니다.
 
 ```dotenv
 # DATABASE_URL=postgresql://postgres:비밀번호@db.xxxx.supabase.co:5432/postgres
+REQUIRE_DATABASE_URL=0
 ```
 
 봇을 다시 켜면(`sudo systemctl restart leemisut`) `🗄️ DB 연결 완료: SQLite 파일 ...` 로그와 함께 `data/imisut.db` 로 동작합니다. 코드를 고칠 필요도, 패키지를 지울 필요도 없습니다.
@@ -509,7 +580,9 @@ python migrate_to_cloud.py --verify-only
 
 ## 🔒 데이터 & 보안 안내
 - 유저의 포인트 · 출석 · 퀴즈 기록 · 단어장 · `/문장수어` 로 제출한 수어문은 `DATABASE_URL` 을 설정했다면 **운영자 본인의 클라우드 PostgreSQL**에, 설정하지 않았다면 서버 컴퓨터의 `data/` 폴더 SQLite DB에 저장됩니다. 어느 쪽이든 제3자에게 전송되지 않습니다.
-- `data/` 폴더와 `*.db` · `*.db-wal` · `*.db-shm` 파일, `.env` 는 `.gitignore` 로 GitHub에 올라가지 않도록 막혀 있습니다.
+- `data/` · `backups/` 폴더와 `*.db` · `*.db-wal` · `*.db-shm` 파일, `.env` 는 `.gitignore` 로 GitHub에 올라가지 않도록 막혀 있습니다. 백업 덤프는 소유자만 읽을 수 있게(600) 저장합니다.
+- 봇은 슬래시 명령어만 쓰므로 **메시지 내용 · 멤버 목록 같은 특권 인텐트를 요청하지 않습니다.** 관리자 명령어는 일반 멤버에게 보이지 않고, 실행할 때마다 서버 관리자 권한과 `ADMIN_USER_IDS` 를 함께 확인합니다.
+- 봇은 Supabase 의 공개 API(REST · GraphQL)를 쓰지 않습니다. 공개 키로 테이블에 접근하지 못하도록 권한을 회수하는 SQL 을 `sql/revoke_public_api.sql` 에 준비해 두었습니다. (백업 후 운영자 승인 하에 실행)
 - `DATABASE_URL` 에는 DB 전체 권한 비밀번호가 들어 있으므로 `.env` 안에만 두고, 화면 공유 · 이슈 · 로그에 노출되지 않도록 주의해 주세요.
 - 운영 서버(VM)의 `.env` 는 그 서버에만 있습니다. 서버를 폐기할 때는 `.env` 부터 지우고, 토큰이 노출됐다고 판단되면 디스코드 개발자 포털에서 **토큰을 재발급**해 주세요.
 - 개인정보 처리 방침은 위 [이미숫 가이드라인(Notion)](#-이미숫-가이드라인notion)의 개인정보 보호 정책을 참고해 주세요.

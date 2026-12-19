@@ -1,0 +1,33 @@
+# 이미숫 디스코드 봇 - systemd 서비스 (Sprint 4 · 저장소에 보관하는 기준본)
+#
+# 설치 (VM 사용자가 ubuntu, 저장소가 ~/Leemisut-bot 이 아니면 아래 User · 경로를 바꾸세요)
+#   systemctl cat leemisut                       # 먼저 지금 설정과 비교해 보세요
+#   sudo cp deploy/leemisut.service /etc/systemd/system/leemisut.service
+#   sudo systemctl daemon-reload && sudo systemctl restart leemisut
+#
+# 봇은 접속 오류를 스스로 다시 시도합니다(main.py). Restart=always 는 프로세스가 죽는 사고에 대비한
+# 바깥 안전망입니다. 종료할 때는 SIGTERM 을 받아 봇과 DB 연결을 정리하고 끝냅니다. (TimeoutStopSec 안에)
+[Unit]
+Description=Leemisut (이미숫) Discord bot
+After=network-online.target
+Wants=network-online.target
+# 재시작이 잦아도 systemd 가 포기하지 않도록 (기본값은 10초에 5번이면 멈춤)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Leemisut-bot
+ExecStart=/home/ubuntu/Leemisut-bot/venv/bin/python main.py
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=30
+KillSignal=SIGTERM
+TimeoutStopSec=20
+# 가벼운 보호 설정 (저장소 폴더 쓰기에는 영향 없음)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

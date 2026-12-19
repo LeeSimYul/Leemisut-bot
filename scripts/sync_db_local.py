@@ -17,6 +17,7 @@ scripts/sync_db_local.py
     python scripts/sync_db_local.py --dry-run     # 받아서 운영 DB 와 비교만 (저장하지 않음)
     python scripts/sync_db_local.py               # 받아서 비교 → 확인 질문 → 저장
     python scripts/sync_db_local.py --yes         # 확인 질문 없이 저장
+    저장 직전에 지금 단어 표(sign_words)를 backups/sign_words_<시각>.json.gz 로 받아 둡니다. (--no-snapshot 으로 끔)
     ⚠️ PC 에서 main.py(봇)를 켜지는 마세요. 이 스크립트는 디스코드에 접속하지 않습니다.
     저장한 뒤에는 VM 의 봇을 한 번 다시 시작해 주세요. (단어 수 · 분류 목록 캐시를 새로 읽도록)
 """
@@ -25,10 +26,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import gzip
+import json
 import logging
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -53,11 +57,27 @@ BAR_WIDTH = 30
 # 기존 단어와 짝이 맞지 않는 '새 단어'가 이보다 많으면 영상 주소가 바뀌었을 수 있어 크게 경고합니다.
 # (같은 단어 · 같은 영상으로 판단하므로, 영상 주소가 바뀌면 갱신 대신 새 행이 생겨 중복이 됩니다)
 NEW_WORDS_WARN_RATIO = 0.10
+SNAPSHOT_DIR = BASE_DIR / "backups"
+
+
+async def snapshot_sign_words(db: Database, directory: Path = SNAPSHOT_DIR) -> tuple[Path, int]:
+    """
+    저장하기 전의 단어 표(sign_words)를 통째로 gzip JSON 파일에 받아 둡니다.
+    동기화가 단어를 잘못 덮어썼을 때 무엇이 있었는지 확인 · 되살리는 근거가 됩니다.
+    """
+    rows = await db.backend.fetch_all("SELECT * FROM sign_words ORDER BY word_id")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"sign_words_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json.gz"
+    payload = [dict(row) for row in rows]
+    with gzip.open(path, "wt", encoding="utf-8") as fp:
+        json.dump(payload, fp, ensure_ascii=False, default=str)
+    return path, len(payload)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="수어사전 전체 동기화를 PC 에서 실행합니다. (/수어전체동기화 와 같은 동작)")
     parser.add_argument("--dry-run", action="store_true", help="받아서 비교만 하고 저장하지 않습니다")
+    parser.add_argument("--no-snapshot", action="store_true", help="저장 전 단어 표 스냅샷을 만들지 않습니다")
     parser.add_argument("--yes", action="store_true", help="저장 전 확인 질문을 건너뜁니다")
     parser.add_argument("--pages", type=int, default=DEFAULT_MAX_PAGES,
                         help=f"가져올 최대 페이지 수 (1페이지 = {DEFAULT_NUM_OF_ROWS}건, 기본 {DEFAULT_MAX_PAGES})")
@@ -168,6 +188,14 @@ async def main() -> int:
             if answer not in ("y", "yes", "ㅇ"):
                 print("⏹️ 저장하지 않고 끝냅니다.")
                 return 1
+
+        if not args.no_snapshot:
+            try:
+                path, count = await snapshot_sign_words(db)
+            except Exception as exc:  # 스냅샷 없이 덮어쓰지 않습니다
+                print(f"❌ 저장 전 스냅샷을 만들지 못해 멈춥니다: {exc} (--no-snapshot 으로 건너뛸 수 있음)")
+                return 2
+            print(f"📸 저장 전 스냅샷: {path} ({count}개)")
 
         added = await db.sync_api_words(rows)  # 한 번의 트랜잭션으로 저장 (중간에 실패하면 모두 취소)
         total = await db.count_words()

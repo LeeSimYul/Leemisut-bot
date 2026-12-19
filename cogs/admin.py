@@ -1,15 +1,24 @@
 """
 cogs/admin.py
-조교 이미숫 - 관리자 전용 명령어 (단어 동기화 / 전체 동기화 / 삭제 / 목록)
+조교 이미숫 - 관리자 전용 명령어 (단어 동기화 / 전체 동기화 / 삭제 / 목록 / 상태)
 
 ⚠️ 모든 슬래시 명령어는 시작 직후 defer()로 응답을 미뤄 3초 타임아웃(10062)을 막습니다.
    defer 이후에는 반드시 interaction.followup.send() 를 사용해야 합니다.
 ■ /수어목록 은 10개씩 페이지 버튼(◀ 이전 · 1 / N · ▶ 다음)으로 넘겨 봅니다. (utils/paginator.py)
+
+■ Sprint 4 안전망
+  - 관리자 명령어는 기본 권한(default_permissions=관리자)으로 일반 멤버의 명령어 목록에서 숨기고,
+    서버 안에서만(guild_only) 보이게 합니다. 실행할 때의 2중 검증(서버 관리자 + 봇 관리자)은 그대로입니다.
+  - /수어삭제 는 단어 ID(#123)로 정확히 한 건만 고르고, 함께 사라질 단어장 · 오답노트 수를 보여 준 뒤
+    [삭제] 버튼을 눌러야 지웁니다. 누가 무엇을 지웠는지 경고 로그로 남깁니다.
+  - /상태 로 헬스비트 · DB 연결 · Cog 로드 · 사진 서버 차단기를 한눈에 봅니다.
 """
 from __future__ import annotations
 
 import logging
+import math
 import os
+import re
 import time
 
 import discord
@@ -25,6 +34,12 @@ from utils.ksl_api import (
     fetch_sign_words,
 )
 from utils.paginator import SignPaginatorView, page_count
+from utils.runtime import (
+    HEARTBEAT_MINUTES,
+    format_duration,
+    heartbeat_is_stale,
+    seconds_since,
+)
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +48,9 @@ DEFAULT_MAX_PAGES = 40     # /수어전체동기화 기본 페이지 수 (100건
 ROWS_PER_PAGE = 100        # 이 API의 페이지당 최대 건수
 PROGRESS_INTERVAL = 3.0    # 진행 상황 메시지 수정 간격(초) - 너무 잦으면 요청 제한에 걸립니다
 LIST_PAGE_SIZE = 10        # /수어목록 한 페이지에 보여 줄 단어 수
+DELETE_CONFIRM_TIMEOUT = 60  # /수어삭제 확인 버튼을 기다리는 시간(초)
+# /수어삭제 자동완성 값. 동음이의어를 구분하도록 단어 ID 를 '#123' 형태로 주고받습니다.
+WORD_REF_PATTERN = re.compile(r"#(\d{1,19})")
 
 # 이 프로세스가 더는 응답할 수 없는 상호작용의 디스코드 오류 코드
 #   10062 Unknown interaction                      : 3초가 지났거나 다른 프로세스가 먼저 응답함
@@ -76,6 +94,102 @@ def _fail_embed(exc: Exception) -> discord.Embed:
     )
     embed.set_footer(text="인증키(.env의 KSL_API_KEY)와 네트워크 연결을 확인해 주세요.")
     return embed
+
+
+def _word_label(word: dict | object) -> str:
+    """'단어 (분류 · 뜻 요약)' - 동음이의어를 구분해 보여 줄 때 씁니다."""
+    return f"{word['word_name']} ({word['category']} · {_summarize(word['meaning'], 30)})"  # type: ignore[index]
+
+
+class DeleteConfirmView(discord.ui.View):
+    """
+    /수어삭제 확인 버튼. 명령어를 실행한 관리자만 누를 수 있고, 60초가 지나면 취소됩니다.
+
+    [삭제] 를 누르면 먼저 버튼을 잠근 뒤(3초 안에 응답) DB 에서 지우고 결과로 바꿉니다.
+    """
+
+    def __init__(self, cog: "Admin", owner: discord.abc.User, word: dict) -> None:
+        super().__init__(timeout=DELETE_CONFIRM_TIMEOUT)
+        self.cog = cog
+        self.owner = owner
+        self.word = word
+        self.message: discord.WebhookMessage | None = None
+        self.finished = False
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner.id:
+            await interaction.response.send_message(
+                "이 확인 버튼은 명령어를 실행한 관리자만 누를 수 있어요. 🔐", ephemeral=True
+            )
+            return False
+        return True
+
+    def _lock(self) -> None:
+        self.finished = True
+        for item in self.children:
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+        self.stop()
+
+    @discord.ui.button(label="삭제", emoji="🗑️", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if self.finished:
+            return
+        self._lock()
+        await interaction.response.edit_message(view=self)  # 두 번 눌러도 한 번만 지우도록 먼저 잠급니다
+
+        word_id = int(self.word["word_id"])
+        try:
+            deleted = await self.cog.db.delete_word_by_id(word_id)
+        except Exception:
+            log.exception("단어 삭제 실패: #%s", word_id)
+            await interaction.edit_original_response(
+                content="삭제 중 문제가 생겼어요 😢 로그를 확인해 주세요.", embed=None, view=None
+            )
+            return
+
+        if not deleted:
+            await interaction.edit_original_response(
+                content=f"`#{word_id}` 은(는) 이미 지워진 단어예요. 🔍", embed=None, view=None
+            )
+            return
+
+        # 운영 감사용 기록: 누가 · 어떤 단어(ID)를 지웠는지 남깁니다.
+        log.warning(
+            "🗑️ 단어 삭제: %s (%s) → #%s %s",
+            interaction.user, interaction.user.id, word_id, _word_label(self.word),
+        )
+        embed = discord.Embed(
+            title="🗑️ 단어를 삭제했어요",
+            description=(
+                f"**{self.word['word_name']}** `#{word_id}` (분류: {self.word['category']})\n"
+                f"> {_summarize(self.word['meaning'], 200)}"
+            ),
+            color=COLOR_ADMIN,
+        )
+        embed.set_footer(text=f"남은 단어 수: {await self.cog.db.count_words()}개")
+        await interaction.edit_original_response(embed=embed, view=None)
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if self.finished:
+            return
+        self._lock()
+        await interaction.response.edit_message(
+            content="삭제를 취소했어요. 아무것도 지우지 않았습니다. 🙆", embed=None, view=None
+        )
+
+    async def on_timeout(self) -> None:
+        if self.finished or self.message is None:
+            return
+        self.finished = True
+        try:
+            await self.message.edit(
+                content="⌛ 확인 시간이 지나 삭제를 취소했어요. 아무것도 지우지 않았습니다.",
+                embed=None, view=None,
+            )
+        except discord.HTTPException:
+            pass  # 안내를 못 바꿔도 삭제는 일어나지 않았으므로 괜찮습니다
 
 
 class NotBotAdmin(app_commands.CheckFailure):
@@ -136,6 +250,8 @@ class Admin(commands.Cog, name="관리"):
         단어명="예: 사랑  또는  사랑, 학교, 친구",
         미리보기="켜면 DB에 저장하지 않고 결과만 확인합니다.",
     )
+    @app_commands.default_permissions(administrator=True)    # 일반 멤버 목록에서 숨김
+    @app_commands.guild_only()
     @bot_admin_only()                                         # 2차: 봇 관리자 목록
     @app_commands.checks.has_permissions(administrator=True)  # 1차: 서버 관리자 권한
     async def sync_signs(
@@ -219,6 +335,8 @@ class Admin(commands.Cog, name="관리"):
         description="[관리자] 일상생활수어 전체(약 3,754건)를 순회하며 DB에 저장합니다.",
     )
     @app_commands.describe(페이지수="가져올 최대 페이지 수 (1페이지 = 100건, 기본 40)")
+    @app_commands.default_permissions(administrator=True)    # 일반 멤버 목록에서 숨김
+    @app_commands.guild_only()
     @bot_admin_only()                                         # 2차: 봇 관리자 목록
     @app_commands.checks.has_permissions(administrator=True)  # 1차: 서버 관리자 권한
     async def sync_all_signs(
@@ -310,76 +428,100 @@ class Admin(commands.Cog, name="관리"):
         await message.edit(embed=embed)
 
     # ── /수어삭제 ────────────────────────────────────────────────
-    @app_commands.command(name="수어삭제", description="[관리자] 잘못 저장된 수어 단어를 삭제합니다.")
-    @app_commands.describe(단어명="삭제할 단어명 (입력하면 후보가 자동으로 뜹니다)")
+    @app_commands.command(name="수어삭제", description="[관리자] 잘못 저장된 수어 단어 하나를 확인 후 삭제합니다.")
+    @app_commands.describe(단어명="삭제할 단어 (입력하면 후보가 뜹니다 · 동음이의어는 후보에서 골라 주세요)")
+    @app_commands.default_permissions(administrator=True)    # 일반 멤버 목록에서 숨김
+    @app_commands.guild_only()
     @bot_admin_only()                                         # 2차: 봇 관리자 목록
     @app_commands.checks.has_permissions(administrator=True)  # 1차: 서버 관리자 권한
     async def delete_sign(self, interaction: discord.Interaction, 단어명: str) -> None:
         await interaction.response.defer(ephemeral=True)  # ← 3초 타임아웃 방지
 
-        name = 단어명.strip()
-        word = await self.db.get_word_by_name(name)
+        text = 단어명.strip()
+        word, same_name = await self._resolve_word(text)
         if word is None:
-            similar = await self.db.search_words(name, limit=5)
+            if len(same_name) > 1:
+                # 이름만으로는 어느 것을 지울지 알 수 없으므로 후보를 보여 주고 고르게 합니다.
+                body = "\n".join(f"• `#{w['word_id']}` {_word_label(w)}" for w in same_name[:15])
+                await interaction.followup.send(
+                    f"`{text}` 은(는) 동음이의어가 {len(same_name)}개 있어요. "
+                    f"자동완성 후보에서 하나를 고르거나 `#번호` 로 입력해 주세요.\n{body}",
+                    ephemeral=True,
+                )
+                return
+            similar = await self.db.search_words(text.lstrip("#"), limit=5)
             hint = (
                 "\n비슷한 단어: " + ", ".join(f"`{w['word_name']}`" for w in similar)
                 if similar else ""
             )
             await interaction.followup.send(
-                f"`{name}` 은(는) DB에 없는 단어예요! 🔍{hint}", ephemeral=True
+                f"`{text}` 은(는) DB에 없는 단어예요! 🔍{hint}", ephemeral=True
             )
             return
 
-        same_name = await self.db.get_words_by_name(name)
-        deleted = await self.db.delete_word_by_name(name)
-        if not deleted:
-            await interaction.followup.send(f"`{name}` 삭제에 실패했어요 😢", ephemeral=True)
-            return
-
-        if deleted > 1:  # 동음이의어가 함께 지워진 경우 무엇이 사라졌는지 알려 줍니다
-            body = "\n".join(f"• {w['category']} / {_summarize(w['meaning'])}" for w in same_name)
-            description = f"**{name}** 항목 {deleted}건을 지웠어요.\n{body}"
-        else:
-            description = (
-                f"**{word['word_name']}** (분류: {word['category']})\n"
-                f"> {_summarize(word['meaning'], 200)}"
-            )
-
+        word_id = int(word["word_id"])
+        bookmarks, open_notes = await self.db.count_word_references(word_id)
         embed = discord.Embed(
-            title="🗑️ 단어를 삭제했어요",
-            description=description,
-            color=COLOR_ADMIN,
+            title="⚠️ 이 단어를 삭제할까요?",
+            description=(
+                f"**{word['word_name']}** `#{word_id}` (분류: {word['category']})\n"
+                f"> {_summarize(word['meaning'], 200)}"
+            ),
+            color=COLOR_FAIL,
         )
-        embed.set_footer(text=f"남은 단어 수: {await self.db.count_words()}개")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        embed.add_field(
+            name="함께 사라지는 것",
+            value=(
+                f"📒 단어장에 담긴 {bookmarks}건 (삭제)\n"
+                f"📝 해결 전 오답노트 {open_notes}건 (목록에서 보이지 않게 됨)\n"
+                "↩️ 되돌리기 기능은 없어요. 다시 필요하면 `/수어동기화` 로 받아 주세요."
+            ),
+            inline=False,
+        )
+        embed.set_footer(text=f"{DELETE_CONFIRM_TIMEOUT}초 안에 [삭제] 를 누르지 않으면 취소됩니다.")
+        view = DeleteConfirmView(self, interaction.user, dict(word))
+        view.message = await interaction.followup.send(
+            embed=embed, view=view, ephemeral=True, wait=True
+        )
+
+    async def _resolve_word(self, text: str) -> tuple[dict | None, list]:
+        """
+        '#123'(자동완성 값)이면 그 ID 한 건, 단어명이면 그 이름이 딱 하나일 때만 고릅니다.
+        반환: (고른 단어 또는 None, 같은 이름의 후보 목록)
+        """
+        if match := WORD_REF_PATTERN.fullmatch(text):
+            row = await self.db.get_word_by_id(int(match.group(1)))
+            return (dict(row) if row is not None else None), []
+        same_name = await self.db.get_words_by_name(text) if text else []
+        if len(same_name) == 1:
+            return dict(same_name[0]), []
+        return None, list(same_name)
 
     @delete_sign.autocomplete("단어명")
     async def delete_sign_autocomplete(
         self, interaction: discord.Interaction, current: str
     ) -> list[app_commands.Choice[str]]:
-        """자동완성은 defer가 불가능하므로, 가볍고 빠른 조회만 수행합니다."""
+        """
+        자동완성은 defer가 불가능하므로, 가볍고 빠른 조회만 수행합니다.
+        동음이의어도 각각 따로 보이도록 값은 단어 ID('#123')로 줍니다.
+        """
         try:
-            words = await self.db.search_words(current, limit=25)
+            words = await self.db.search_words(current.lstrip("#"), limit=25)
         except Exception:
             log.exception("자동완성 조회 실패")
             return []
-        seen: set[str] = set()
-        choices: list[app_commands.Choice[str]] = []
-        for w in words:
-            if w["word_name"] in seen:  # 선택값이 같으므로 한 번만 노출
-                continue
-            seen.add(w["word_name"])
-            choices.append(
-                app_commands.Choice(
-                    name=f"{w['word_name']} ({w['category']})"[:100], value=w["word_name"]
-                )
-            )
-        return choices
+        return [
+            app_commands.Choice(name=_word_label(w)[:100], value=f"#{w['word_id']}")
+            for w in words
+        ]
 
     # ── /수어목록 ────────────────────────────────────────────────
     @app_commands.command(name="수어목록", description="[관리자] 저장된 수어 단어를 확인합니다.")
     @app_commands.describe(검색="비워 두면 전체 목록을 10개씩 넘겨 볼 수 있어요.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.default_permissions(administrator=True)    # 일반 멤버 목록에서 숨김
+    @app_commands.guild_only()
+    @bot_admin_only()                                         # 2차: 봇 관리자 목록
+    @app_commands.checks.has_permissions(administrator=True)  # 1차: 서버 관리자 권한
     async def list_signs(self, interaction: discord.Interaction, 검색: str = "") -> None:
         await interaction.response.defer(ephemeral=True)  # ← 3초 타임아웃 방지
 
@@ -425,6 +567,70 @@ class Admin(commands.Cog, name="관리"):
         view = SignPaginatorView(interaction.user, page_count(matched, LIST_PAGE_SIZE), render_page)
         await view.start(interaction, ephemeral=True)
 
+    # ── /상태 ────────────────────────────────────────────────────
+    @app_commands.command(name="상태", description="[관리자] 봇 가동 상태(헬스비트 · DB · 사진 서버)를 확인합니다.")
+    @app_commands.default_permissions(administrator=True)    # 일반 멤버 목록에서 숨김
+    @app_commands.guild_only()
+    @bot_admin_only()                                         # 2차: 봇 관리자 목록
+    @app_commands.checks.has_permissions(administrator=True)  # 1차: 서버 관리자 권한
+    async def health_status(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)  # ← DB 조회가 있으므로
+        bot = self.bot
+
+        # 1) 프로세스 · 디스코드 연결
+        version = getattr(bot, "version", "unknown")
+        uptime = format_duration(seconds_since(getattr(bot, "process_started_at", None)))
+        # 접속 직후에는 지연을 아직 재지 못해 NaN · inf 가 나옵니다.
+        latency = f"{bot.latency * 1000:.0f}ms" if math.isfinite(bot.latency) else "측정 전"
+        lines_run = [
+            f"🏷️ 버전 `{version}` · discord.py {discord.__version__}",
+            f"⏱️ 켜진 지 {uptime} · 지연 {latency} · 서버 {len(bot.guilds)}곳",
+        ]
+
+        # 2) 헬스비트 (DB 에 마지막으로 남긴 기록)
+        try:
+            health = await self.db.get_health()
+            health_error = None
+        except Exception as exc:
+            health, health_error = None, type(exc).__name__
+            log.warning("/상태: bot_health 를 읽지 못했습니다: %s", health_error)
+        if health_error:
+            beat_line = f"❌ 기록을 읽지 못했어요 ({health_error})"
+            healthy = False
+        elif health is None:
+            beat_line = "❔ 아직 기록이 없어요 (켜진 직후라면 잠시 뒤 다시 확인해 주세요)"
+            healthy = False
+        else:
+            age = seconds_since(health.get("last_beat"))
+            healthy = not heartbeat_is_stale(age)
+            mark = "✅" if healthy else "⚠️"
+            beat_line = (
+                f"{mark} 마지막 기록 {format_duration(age)} 전 (주기 {HEARTBEAT_MINUTES}분) · "
+                f"관리자 {health.get('admin_count', '?')}명"
+            )
+
+        # 3) DB · Cog · 사진 서버
+        failed = list(getattr(bot, "failed_cogs", []))
+        cog_line = "✅ 모두 로드됨" if not failed else "🚫 로드 실패: " + ", ".join(failed)
+        sign_cog = bot.get_cog("수어")
+        photos = getattr(sign_cog, "photos", None)
+        photo_line = photos.breaker_summary() if photos is not None else "❔ 수어 Cog 가 없어요"
+
+        all_ok = healthy and not failed and self.db.dialect == "postgres"
+        embed = discord.Embed(
+            title="🩺 이미숫 상태 " + ("· 정상" if all_ok else "· 확인 필요"),
+            color=COLOR_ADMIN if all_ok else COLOR_FAIL,
+        )
+        embed.add_field(name="가동", value="\n".join(lines_run), inline=False)
+        embed.add_field(name="헬스비트", value=beat_line, inline=False)
+        db_line = f"{self.db.describe()}\n🔌 연결: {self.db.pool_status()}"
+        if self.db.dialect != "postgres":
+            db_line += "\n⚠️ 운영 DB(PostgreSQL)가 아니에요. DATABASE_URL 을 확인해 주세요."
+        embed.add_field(name="DB", value=_clip(db_line), inline=False)
+        embed.add_field(name="Cog", value=_clip(cog_line), inline=False)
+        embed.add_field(name="사진 서버", value=_clip(photo_line), inline=False)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
     # ── 공통 에러 처리 ───────────────────────────────────────────
     async def cog_app_command_error(
         self, interaction: discord.Interaction, error: app_commands.AppCommandError
@@ -435,6 +641,8 @@ class Admin(commands.Cog, name="관리"):
             msg = "이 명령어는 서버 관리자만 사용할 수 있어요! 🔒"
         elif isinstance(error, NotBotAdmin):
             msg = "이 명령어는 등록된 봇 관리자만 사용할 수 있어요! 🔐"
+        elif isinstance(error, app_commands.NoPrivateMessage):
+            msg = "이 명령어는 서버 안에서만 사용할 수 있어요! 🏫"
         elif isinstance(original, discord.HTTPException) and original.code in UNANSWERABLE_CODES:
             # defer() 단계에서 실패 - 응답을 보낼 대상이 없으므로 로그만 남깁니다.
             log.warning(

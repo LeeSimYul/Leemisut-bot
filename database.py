@@ -109,6 +109,10 @@ DATABASE_URL_ENV = "DATABASE_URL"
 POOL_MIN_SIZE = 1
 POOL_MAX_SIZE = 5
 POOL_COMMAND_TIMEOUT = 30.0  # 초 - 한 질의가 이보다 오래 걸리면 끊습니다
+# 초 - 새 커넥션을 맺거나 풀에서 커넥션을 빌릴 때 기다리는 최대 시간.
+# Supabase 장애 때 명령어가 1분 넘게 '생각 중…' 으로 멈춰 있지 않고 빨리 실패하게 합니다.
+POOL_CONNECT_TIMEOUT = 10.0
+POOL_ACQUIRE_TIMEOUT = 10.0
 # 초 - 이만큼 쉰 커넥션은 풀이 스스로 버리고 다음에 새로 맺습니다.
 # 풀러(pgbouncer)나 중간 방화벽이 먼저 끊어 버리기 전에 우리가 정리하려는 값입니다.
 POOL_IDLE_LIFETIME = 180.0
@@ -228,6 +232,19 @@ SQLITE_SCHEMA: tuple[str, ...] = (
     "ON sentence_submissions(user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_sentence "
     "ON sentence_submissions(sentence_id)",
+    # 헬스비트: 봇이 5분마다 한 행(id=1)을 갱신합니다. (/상태 · 외부 점검용)
+    """
+    CREATE TABLE IF NOT EXISTS bot_health (
+        id          INTEGER PRIMARY KEY CHECK (id = 1),
+        last_beat   TEXT    NOT NULL,              -- 마지막 헬스비트 (ISO 8601 · UTC)
+        started_at  TEXT    NOT NULL,              -- 이 프로세스가 켜진 시각
+        version     TEXT    NOT NULL,              -- git 커밋 (짧은 SHA)
+        db_kind     TEXT    NOT NULL,              -- postgres · sqlite
+        admin_count INTEGER NOT NULL,              -- ADMIN_USER_IDS 에 등록된 봇 관리자 수
+        guild_count INTEGER NOT NULL,              -- 참여 서버 수
+        discord_py  TEXT    NOT NULL               -- discord.py 버전
+    )
+    """,
 )
 
 POSTGRES_SCHEMA: tuple[str, ...] = (
@@ -317,6 +334,18 @@ POSTGRES_SCHEMA: tuple[str, ...] = (
     "ON sentence_submissions(user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_sentence "
     "ON sentence_submissions(sentence_id)",
+    """
+    CREATE TABLE IF NOT EXISTS bot_health (
+        id          SMALLINT    PRIMARY KEY CHECK (id = 1),
+        last_beat   TIMESTAMPTZ NOT NULL,
+        started_at  TIMESTAMPTZ NOT NULL,
+        version     TEXT        NOT NULL,
+        db_kind     TEXT        NOT NULL,
+        admin_count INTEGER     NOT NULL,
+        guild_count INTEGER     NOT NULL,
+        discord_py  TEXT        NOT NULL
+    )
+    """,
 )
 
 
@@ -363,7 +392,7 @@ def _now_iso() -> str:
 
 
 # ── SQL 방언 변환 ───────────────────────────────────────────────
-_CAST_PATTERN = re.compile(r"::(?:text|bigint|int|smallint)\b")
+_CAST_PATTERN = re.compile(r"::(?:text|bigint|int|smallint|timestamptz)\b")
 
 
 def _split_literals(sql: str) -> list[tuple[str, bool]]:
@@ -466,6 +495,10 @@ class Backend(ABC):
     def describe(self) -> str:
         """로그에 남길 사람이 읽을 설명. 비밀번호는 절대 넣지 않습니다."""
 
+    def pool_status(self) -> str:
+        """/상태 에 보여 줄 연결 현황. (PostgreSQL 은 커넥션 풀 숫자로 바꿔 씁니다)"""
+        return "단일 연결"
+
     def sql(self, sql: str) -> str:
         return _to_dialect(sql, self.dialect)
 
@@ -508,9 +541,10 @@ class SQLiteBackend(Backend):
         await self._conn.execute("PRAGMA busy_timeout=5000")
 
     async def close(self) -> None:
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
+        # 참조를 먼저 비워 두면 close() 가 겹쳐 불려도(종료 신호 + async with) 한 번만 닫힙니다.
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            await conn.close()
 
     async def fetch_all(self, sql: str, params: Sequence[Any] = ()) -> list[Row]:
         async with self.conn.execute(self.sql(sql), tuple(params)) as cur:
@@ -619,6 +653,7 @@ class PostgresBackend(Backend):
                     command_timeout=POOL_COMMAND_TIMEOUT,
                     max_inactive_connection_lifetime=POOL_IDLE_LIFETIME,
                     statement_cache_size=statement_cache_size,
+                    timeout=POOL_CONNECT_TIMEOUT,
                     server_settings={"application_name": "leemisut-bot"},
                 )
                 return
@@ -638,9 +673,10 @@ class PostgresBackend(Backend):
         ) from last_error
 
     async def close(self) -> None:
-        if self._pool is not None:
-            await self._pool.close()
-            self._pool = None
+        # 참조를 먼저 비워 두면 close() 가 겹쳐 불려도(종료 신호 + async with) 한 번만 닫힙니다.
+        pool, self._pool = self._pool, None
+        if pool is not None:
+            await pool.close()
 
     @asynccontextmanager
     async def _connection(self) -> Any:
@@ -649,7 +685,7 @@ class PostgresBackend(Backend):
         if pinned is not None:
             yield pinned
             return
-        async with self.pool.acquire() as conn:
+        async with self.pool.acquire(timeout=POOL_ACQUIRE_TIMEOUT) as conn:
             yield conn
 
     async def _read(self, action: Any, label: str) -> Any:
@@ -714,13 +750,22 @@ class PostgresBackend(Backend):
         if self._tx_conn.get() is not None:  # 이미 트랜잭션 안이면 그대로 참여합니다
             yield
             return
-        async with self.pool.acquire() as conn:
+        async with self.pool.acquire(timeout=POOL_ACQUIRE_TIMEOUT) as conn:
             token = self._tx_conn.set(conn)
             try:
                 async with conn.transaction():
                     yield
             finally:
                 self._tx_conn.reset(token)
+
+    def pool_status(self) -> str:
+        """/상태 에 보여 줄 커넥션 풀 현황. 예: '3개 중 2개 쉬는 중 (최대 5)'"""
+        if self._pool is None:
+            return "연결 안 됨"
+        return (
+            f"{self._pool.get_size()}개 중 {self._pool.get_idle_size()}개 쉬는 중 "
+            f"(최대 {self.max_size})"
+        )
 
     def describe(self) -> str:
         parts = urlsplit(self.dsn)
@@ -1328,6 +1373,23 @@ class Database:
         self._invalidate_cache()  # 단어 수 · 분류 목록이 바뀌었으므로
         return deleted
 
+    async def count_word_references(self, word_id: int) -> tuple[int, int]:
+        """
+        이 단어를 담아 둔 (단어장 항목 수, 아직 해결하지 않은 오답노트 항목 수).
+        /수어삭제 확인 화면에서 '지우면 무엇이 함께 사라지는지' 보여 주는 데 씁니다.
+        """
+        bookmarks = await self.backend.fetch_one(
+            "SELECT COUNT(*) AS cnt FROM user_bookmarks WHERE word_id = ?", (word_id,)
+        )
+        notes = await self.backend.fetch_one(
+            "SELECT COUNT(*) AS cnt FROM user_quiz_notes WHERE word_id = ? AND is_mastered = 0",
+            (word_id,),
+        )
+        return (
+            int(bookmarks["cnt"]) if bookmarks else 0,
+            int(notes["cnt"]) if notes else 0,
+        )
+
     async def delete_word_by_id(self, word_id: int) -> int:
         """동음이의어 중 하나만 골라 지울 때 사용합니다."""
         async with self.backend.transaction():
@@ -1891,3 +1953,60 @@ class Database:
             (user_id, start_utc, end_utc),
         )
         return bool(row and int(row["cnt"]))
+
+    # ── 헬스비트 (/상태 · 외부 점검) ───────────────────────────────
+    def pool_status(self) -> str:
+        """연결 현황 한 줄. (PostgreSQL: 커넥션 풀 숫자 · SQLite: 단일 연결)"""
+        return self.backend.pool_status() if self._backend else "아직 연결되지 않음"
+
+    async def record_heartbeat(
+        self,
+        *,
+        started_at: str,
+        version: str,
+        admin_count: int,
+        guild_count: int,
+        discord_py: str,
+    ) -> None:
+        """
+        bot_health 의 한 행(id=1)을 지금 상태로 덮어씁니다. 시각은 ISO 8601(UTC) 문자열로 받습니다.
+
+        ?::text::timestamptz → PostgreSQL 에서는 문자열을 시각으로 바꾸고, SQLite 에서는
+        캐스트가 떨어져 문자열 그대로 저장됩니다.
+        """
+        await self.backend.execute(
+            """
+            INSERT INTO bot_health
+                (id, last_beat, started_at, version, db_kind, admin_count, guild_count, discord_py)
+            VALUES (1, ?::text::timestamptz, ?::text::timestamptz, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+                last_beat   = excluded.last_beat,
+                started_at  = excluded.started_at,
+                version     = excluded.version,
+                db_kind     = excluded.db_kind,
+                admin_count = excluded.admin_count,
+                guild_count = excluded.guild_count,
+                discord_py  = excluded.discord_py
+            """,
+            (_now_iso(), started_at, version, self.dialect, admin_count, guild_count, discord_py),
+        )
+
+    async def get_health(self) -> dict[str, Any] | None:
+        """
+        마지막 헬스비트. 시각은 두 DB 모두 ISO 8601 문자열로 맞춰 돌려줍니다.
+        (PostgreSQL 은 datetime, SQLite 는 문자열로 읽히기 때문입니다)
+        """
+        row = await self.backend.fetch_one(
+            "SELECT last_beat, started_at, version, db_kind, admin_count, guild_count, discord_py "
+            "FROM bot_health WHERE id = 1"
+        )
+        if row is None:
+            return None
+        result: dict[str, Any] = {}
+        for key in ("last_beat", "started_at", "version", "db_kind", "admin_count",
+                    "guild_count", "discord_py"):
+            value = row[key]
+            if isinstance(value, datetime):
+                value = value.astimezone(timezone.utc).isoformat(timespec="seconds")
+            result[key] = value
+        return result

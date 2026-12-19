@@ -529,8 +529,12 @@ class SignQuizView(discord.ui.View):
         self.stop()
         self._reveal(chosen)
 
+        # 1) 3초 안에 먼저 응답합니다. 버튼을 잠그고 정답 · 선택 색만 바로 보여 줍니다.
+        #    (DB 가 느려도 상호작용이 만료(10062)되지 않도록 기록보다 응답을 앞에 둡니다)
+        responded = await self._acknowledge(interaction)
+
+        # 2) 기록 · 보상 · 오답노트를 한 번에 처리합니다. (판단은 DB 안에서 원자적으로 이뤄집니다)
         is_correct = chosen.word_id == self.answer["word_id"]
-        # 기록 · 보상 · 오답노트를 한 번에 처리합니다. (판단은 DB 안에서 원자적으로 이뤄집니다)
         outcome = await self._record(is_correct)
 
         if is_correct:
@@ -541,15 +545,36 @@ class SignQuizView(discord.ui.View):
             self.embed.title, self.embed.description = self._wrong_message(chosen, outcome)
 
         self._finish_embed()
-        # 비공개(ephemeral) 메시지를 '그 자리에서' 고치므로 결과도 본인에게만 보입니다.
-        # 만료(10062)되었거나 다른 프로세스가 먼저 응답했어도 채점·보상은 이미 DB에 반영된 뒤라,
-        # 오류 화면을 띄우지 않고 조용히 넘어갑니다.
+        # 3) 채점 결과로 바꿉니다. 비공개(ephemeral) 메시지를 '그 자리에서' 고치므로 본인에게만 보입니다.
+        #    먼저 응답하지 못했다면(만료 · 다른 프로세스가 응답) 처음 보낸 메시지를 직접 고칩니다.
+        #    어느 쪽이든 채점 · 보상은 이미 DB 에 반영된 뒤라 실패해도 오류 화면은 띄우지 않습니다.
+        edit = interaction.edit_original_response if responded else (
+            self.message.edit if self.message is not None else None
+        )
+        if edit is None:
+            return
         try:
-            await send_with_media_fallback(
-                interaction.response.edit_message, embed=self.embed, view=self
+            await send_with_media_fallback(edit, embed=self.embed, view=self)
+        except discord.HTTPException as exc:
+            log.warning(
+                "채점 화면을 갱신하지 못했습니다. (HTTP %s · code=%s) 기록은 저장되었습니다.",
+                exc.status, exc.code,
             )
-        except (discord.NotFound, discord.InteractionResponded):
-            log.debug("채점 화면을 갱신하지 못했습니다. (만료되었거나 이미 응답됨)")
+
+    async def _acknowledge(self, interaction: discord.Interaction) -> bool:
+        """버튼을 잠근 화면으로 먼저 응답합니다. 응답했으면 True, 만료 · 중복이면 False."""
+        try:
+            await interaction.response.edit_message(view=self)
+            return True
+        except discord.InteractionResponded:
+            log.warning("퀴즈 버튼에 이미 응답한 상호작용입니다. (같은 토큰의 봇이 두 곳에서 켜져 있는지 확인)")
+        except discord.HTTPException as exc:
+            # 10062: 3초가 지났거나 다른 프로세스가 먼저 응답함 · 40060: 이미 응답됨
+            log.warning(
+                "퀴즈 버튼에 제때 응답하지 못했습니다. (HTTP %s · code=%s) 결과는 메시지를 직접 고쳐 보여 줍니다.",
+                exc.status, exc.code,
+            )
+        return False
 
     async def on_timeout(self) -> None:
         if self.answered:

@@ -1,0 +1,5 @@
+# 개발 · CI 용 (운영 VM 에는 설치하지 않아도 됩니다)
+-r requirements.txt
+pytest>=9.1,<10
+pytest-asyncio>=1.5,<2
+ruff>=0.17,<0.18

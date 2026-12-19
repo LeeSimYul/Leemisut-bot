@@ -1,0 +1,22 @@
+# 이미숫 운영 DB 백업 - 한 번 실행하고 끝나는 서비스 (leemisut-backup.timer 가 매일 부릅니다)
+#
+# 설치 (User · 경로는 leemisut.service 와 같게 바꾸세요)
+#   sudo cp deploy/leemisut-backup.service deploy/leemisut-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now leemisut-backup.timer
+#   sudo systemctl start leemisut-backup.service   # 지금 한 번 시험 실행
+#   journalctl -u leemisut-backup -n 30             # 결과 확인
+[Unit]
+Description=Leemisut (이미숫) database backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Leemisut-bot
+ExecStart=/home/ubuntu/Leemisut-bot/venv/bin/python scripts/backup_db.py
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+TimeoutStartSec=1800
+NoNewPrivileges=true
+PrivateTmp=true

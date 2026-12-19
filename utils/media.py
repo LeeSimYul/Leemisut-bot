@@ -619,6 +619,23 @@ class PhotoFetcher:
                 server, PHOTO_BREAKER_COOLDOWN // 60, reason,
             )
 
+    def breaker_summary(self) -> str:
+        """/상태 에 보여 줄 사진 서버 상태 한 줄. (차단 중 · 연속 실패 · 정상)"""
+        now = time.monotonic()
+        blocked = [
+            f"{server} ({int((until - now) // 60) + 1}분 남음)"
+            for server, until in self._host_open_until.items()
+            if until > now
+        ]
+        if blocked:
+            return "🚧 받기 멈춤: " + ", ".join(blocked)
+        if self._host_open_until:
+            return "🔄 다시 확인 중: " + ", ".join(self._host_open_until)
+        failing = [f"{server} {count}회" for server, count in self._host_failures.items() if count]
+        if failing:
+            return "⚠️ 연속 실패: " + ", ".join(failing)
+        return "✅ 정상"
+
     def _record_server_success(self, server: str) -> None:
         self._host_failures.pop(server, None)
         if self._host_open_until.pop(server, None) is not None:

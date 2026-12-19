@@ -104,3 +104,16 @@ CREATE TABLE IF NOT EXISTS sentence_submissions (
 CREATE INDEX IF NOT EXISTS idx_sentence_submissions_user ON sentence_submissions(user_id, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_sentence_submissions_sentence ON sentence_submissions(sentence_id);
+
+-- 봇 상태(헬스비트). 행은 언제나 1개(id = 1)이고, 봇이 5분마다 덮어씁니다.
+-- last_beat 이 오래됐다면 봇이 멈췄거나 DB 에 쓰지 못하는 상태입니다. (/상태 에서 확인)
+CREATE TABLE IF NOT EXISTS bot_health (
+    id          SMALLINT    PRIMARY KEY CHECK (id = 1),
+    last_beat   TIMESTAMPTZ NOT NULL,   -- 마지막 헬스비트 시각
+    started_at  TIMESTAMPTZ NOT NULL,   -- 이 프로세스가 켜진 시각
+    version     TEXT        NOT NULL,   -- 코드 버전 (git 커밋 앞 7자리)
+    db_kind     TEXT        NOT NULL,   -- postgres · sqlite
+    admin_count INTEGER     NOT NULL,   -- ADMIN_USER_IDS 에 등록된 봇 관리자 수
+    guild_count INTEGER     NOT NULL,   -- 참여 서버 수
+    discord_py  TEXT        NOT NULL    -- discord.py 버전
+);

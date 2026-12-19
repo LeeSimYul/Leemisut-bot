@@ -1,0 +1,7 @@
+# 린트 설정 - 실제 오류로 이어지는 것(문법 오류 · 정의되지 않은 이름 · 안 쓰는 import 등)만 잡습니다.
+target-version = "py310"
+line-length = 120
+extend-exclude = ["venv", "data", "backups"]
+
+[lint]
+select = ["E9", "F", "B006", "B008"]

@@ -316,7 +316,7 @@ def evaluate_word(item: dict[str, Any], keyword: str = "") -> SignWord | Rejecte
         return RejectedWord(label, "표제어에 기호가 섞여 있음")
 
     if len(name.split()) > MAX_WORD_TOKENS:
-        return RejectedWord(label, f"어절이 너무 많음 (문장형 표현으로 추정)")
+        return RejectedWord(label, "어절이 너무 많음 (문장형 표현으로 추정)")
 
     if len(name) > MAX_WORD_LENGTH:
         return RejectedWord(label, f"표제어가 너무 긺 ({len(name)}자 > {MAX_WORD_LENGTH}자)")
