@@ -3,7 +3,7 @@
 discord.py>=2.4,<3
 aiosqlite>=0.20,<1
 python-dotenv>=1.2.2,<2
-aiohttp>=3.14.4,<4
+aiohttp>=3.14.5,<4
 
 # 클라우드 PostgreSQL(Supabase · Neon) 연결용.
 # .env 에 DATABASE_URL 이 없으면 쓰이지 않으므로, 로컬 SQLite 만 쓸 때도 설치해 두면 됩니다.
