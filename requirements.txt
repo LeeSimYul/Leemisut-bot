@@ -2,7 +2,7 @@
 # (주 버전이 바뀌면 동작이 달라질 수 있어 Dependabot PR 로 확인한 뒤 올립니다)
 discord.py>=2.4,<3
 aiosqlite>=0.20,<1
-python-dotenv>=1.2.2,<2
+python-dotenv>=1.2.4,<2
 aiohttp>=3.14.4,<4
 
 # 클라우드 PostgreSQL(Supabase · Neon) 연결용.
