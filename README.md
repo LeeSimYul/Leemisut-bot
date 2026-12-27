@@ -72,6 +72,7 @@
 | 명령어 | 설명 |
 |---|---|
 | `/내정보` | **레벨**(경험치 100마다 +1) · **경험치** 진행 막대 · **보유 포인트** · **연속 출석일수** · **단어장 개수** · **오늘 받은 퀴즈 보상 횟수** · **오늘 문장 수어 참여 여부**를 한 장의 카드로 보여 줍니다. |
+| `/내기록삭제` | 봇에 저장된 **내 기록을 직접 모두 삭제** (요약을 보고 확인 버튼을 눌러야 지워짐 · 나만 보임 · 되돌릴 수 없음) |
 
 ### 🛠️ 관리자 전용
 | 명령어 | 설명 |
@@ -189,11 +190,13 @@ Leemisut-bot/
 ├── migrate_to_cloud.py    # 로컬 SQLite ➔ 클라우드 PostgreSQL 데이터 이전 스크립트
 ├── scripts/
 │   ├── backup_db.py             # 운영 DB 백업 · 목차 확인 · 오래된 덤프 정리 · 복구 훈련(--restore)
+│   ├── forget_users.py          # 회원 기록 삭제 (DM 요청 처리 · 백업을 복구한 뒤 다시 지우기)
 │   ├── sync_db_local.py         # 수어사전 전체 동기화를 PC 에서 실행 (VM 에서 수어 API 가 안 될 때)
 │   ├── bulk_download_images.py  # 수형 사진 일괄 다운로드 (국내 PC ➔ 압축 ➔ VM 디스크 캐시)
 │   └── inspect_sign_images.py   # 수어 API 의 signImages 에 무엇이 오는지 확인 (DB 는 건드리지 않음)
 ├── cogs/
 │   ├── general.py         # /안녕 · /내정보
+│   ├── privacy.py         # /내기록삭제 · 오래된 삭제 요청 정리
 │   ├── sign_language.py   # /오늘의수어 · /수어검색 · /수어퀴즈 · /오답노트 · /복습퀴즈 · /단어장저장 · /수어단어장
 │   ├── sentences.py       # /문장수어 (문장 카드 · 수어문 모달 · 토론 스레드 · 참고 예시 · 관련 단어 · 내가 쓴 단어)
 │   └── admin.py           # /수어동기화 · /수어전체동기화 · /수어삭제 · /수어목록 · /상태 (관리자)
@@ -352,6 +355,25 @@ docker rm -f restore-test
 > 💡 실제 사고 때는 새 Supabase 프로젝트(또는 빈 DB)에 `--restore` 로 되살려 행 수를 확인한 뒤, `.env` 의 `DATABASE_URL` 을 그쪽으로 바꾸고 봇을 다시 켜는 방식을 권합니다.  
 > ⚠️ `backups/` 에는 유저 기록이 담겨 있어 Git 에 올라가지 않습니다. VM 이 사라지면 백업도 함께 사라지므로, 가끔 덤프 한 개를 운영자 PC 등 다른 곳에도 보관해 주세요.
 
+### 회원 기록 삭제
+회원은 `/내기록삭제` 로 자기 기록을 직접 지웁니다. 서버를 나간 회원이 DM 으로 요청하면 운영자가 대신 지웁니다. 두 경우 모두 유저 ID 와 지운 시각만 `deletion_requests` 표에 366일 남습니다. 옛 백업을 복구했을 때 다시 지우기 위해서입니다.
+
+```bash
+cd ~/Leemisut-bot
+venv/bin/python scripts/forget_users.py --user 123456789012345678         # 미리보기
+venv/bin/python scripts/forget_users.py --user 123456789012345678 --yes   # 삭제 (되돌릴 수 없음)
+```
+
+**백업을 복구했다면 봇을 켜기 전에** 그 백업보다 나중에 지운 회원을 다시 지워 주세요. `--ledger` 에는 가장 최근 집 PC 백업 파일을, 시각에는 복구한 백업이 만들어진 때(KST)를 적습니다.
+
+```bash
+venv/bin/python scripts/forget_users.py --after-restore "2026-12-27 04:00" --ledger leemisut-261228.sqlite         # 미리보기
+venv/bin/python scripts/forget_users.py --after-restore "2026-12-27 04:00" --ledger leemisut-261228.sqlite --yes
+journalctl -u leemisut | grep '내 기록 삭제'      # 마지막 백업 뒤에 지운 회원은 여기서 찾아 --user 로 지웁니다
+```
+
+새 DB 로 옮겼다면 집 PC 백업을 위해 `sql/reader_role.sql` 도 다시 실행합니다. (덤프에는 읽기 계정 규칙을 넣지 않고 복구합니다)
+
 ### 헬스비트 · 알림 · 감시
 - `.env` 에 `ALERT_WEBHOOK_URL`(관리 채널 웹훅)을 넣으면 **시작 · Cog 로드 실패 · SQLite 로 켜짐 · DB 기록 3회 연속 실패(약 15분) · 백업 실패**를 알려 줍니다.
 - `HEALTHCHECK_URL` 에 바깥 감시 서비스(예: healthchecks.io, 주기 5분 · 유예 10분)의 핑 주소를 넣으면, 봇이 **디스코드에 붙어 있고 · DB 에 기록했고 · Cog 실패가 없을 때만** 5분마다 핑을 보냅니다. VM 이 꺼지거나 봇이 멈추면 핑이 끊겨 감시 서비스가 알려 줍니다.
@@ -363,7 +385,7 @@ VM 과 따로, 운영자의 Windows PC 에서도 DB 를 지켜봅니다. VM 이 
 | 예약 작업 | 언제 | 하는 일 |
 |---|---|---|
 | `\KslGuard\Watch` | 5분마다 | 봇 헬스비트가 12분 넘게 없거나 DB 에 연달아 못 붙으면 알림 |
-| `\KslGuard\Backup` | 매일 04:00 | 표 8개를 SQLite 파일로 받아 원본과 해시 비교 (일간 30개 · 월간 12개 보관) |
+| `\KslGuard\Backup` | 매일 04:00 | 표 9개를 SQLite 파일로 받아 원본과 해시 비교 (일간 30개 · 월간 12개 보관) |
 | `\KslGuard\RestoreDrill` | 매달 1일 05:00 | 최신 백업의 사본을 열어 읽기 · 쓰기 연습 |
 
 - DB 에는 **읽기 전용 계정**(`sql/reader_role.sql`)으로만 붙습니다. 접속 주소는 저장소가 아니라 PC 에 Windows 암호화(DPAPI)로 보관합니다.

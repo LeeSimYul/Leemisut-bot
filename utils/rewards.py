@@ -45,3 +45,15 @@ MAX_DAILY_REVIEW_REWARDS = 5
 # /문장수어 수어문 제출 보상 (하루 첫 제출 1회)
 SENTENCE_POINTS = 10
 SENTENCE_EXP = 15
+
+# 경험치 100마다 레벨 1 상승 (30 exp → 레벨 1, 130 exp → 레벨 2)
+EXP_PER_LEVEL = 100
+
+
+def level_progress(exp: int) -> tuple[int, int]:
+    """
+    경험치로 레벨을 계산합니다. 반환: (레벨, 이번 레벨에서 쌓은 경험치)
+    ※ DB 의 users.level 은 지금까지 올려 주는 곳이 없어 늘 1이므로, 표시할 때 경험치로 계산합니다.
+    """
+    exp = max(0, exp)
+    return exp // EXP_PER_LEVEL + 1, exp % EXP_PER_LEVEL

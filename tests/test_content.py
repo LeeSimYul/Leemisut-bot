@@ -1,7 +1,7 @@
 """화면에 쓰는 순수 함수 · 문장 시드 무결성"""
 from __future__ import annotations
 
-from cogs.general import EXP_PER_LEVEL, level_progress
+from utils.rewards import EXP_PER_LEVEL, level_progress
 from cogs.sentences import clean_submission, format_gloss
 from utils.sentence_seed import SEED_SENTENCES, validate
 

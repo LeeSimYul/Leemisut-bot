@@ -105,6 +105,12 @@ CREATE INDEX IF NOT EXISTS idx_sentence_submissions_user ON sentence_submissions
 
 CREATE INDEX IF NOT EXISTS idx_sentence_submissions_sentence ON sentence_submissions(sentence_id);
 
+-- 본인이 /내기록삭제 로 기록을 지운 사람. 옛 백업을 복구했을 때 다시 지우는 데만 씁니다.
+CREATE TABLE IF NOT EXISTS deletion_requests (
+    user_id    BIGINT PRIMARY KEY,
+    deleted_at TEXT   NOT NULL              -- 마지막으로 지운 시각 (ISO 8601, UTC) · 366일 뒤 봇이 지움
+);
+
 -- 봇 상태(헬스비트). 행은 언제나 1개(id = 1)이고, 봇이 5분마다 덮어씁니다.
 -- last_beat 이 오래됐다면 봇이 멈췄거나 DB 에 쓰지 못하는 상태입니다. (/상태 에서 확인)
 CREATE TABLE IF NOT EXISTS bot_health (

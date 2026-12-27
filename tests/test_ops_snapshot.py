@@ -1,4 +1,4 @@
-"""ops/snapshot.py · ops/tables.py - 표 8개를 SQLite 파일로 뜨고, 다시 읽어 행 수와 해시로 검증."""
+"""ops/snapshot.py · ops/tables.py - 표 9개를 SQLite 파일로 뜨고, 다시 읽어 행 수와 해시로 검증."""
 from __future__ import annotations
 
 import sqlite3
@@ -29,9 +29,9 @@ def heartbeat(db: Any, run: Any) -> None:
                             guild_count=1, discord_py="2.7.1"))
 
 
-def test_backup_specs_cover_eight_tables() -> None:
+def test_backup_specs_cover_nine_tables() -> None:
     names = [spec.name for spec in backup_specs()]
-    assert len(names) == 8
+    assert len(names) == 9
     assert names[-1] == "bot_health"
     assert set(names) == set(ORDER_BY)
     assert BOT_HEALTH_SPEC.columns[0] == "id"

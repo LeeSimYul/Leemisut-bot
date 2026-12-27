@@ -1,4 +1,4 @@
-"""ops/check_reader.py - 읽기 전용 계정이 표 8개를 읽고, 쓰기는 거부되는지 점검."""
+"""ops/check_reader.py - 읽기 전용 계정이 표 9개를 읽고, 쓰기는 거부되는지 점검."""
 from __future__ import annotations
 
 from typing import Any, Sequence
@@ -51,19 +51,19 @@ class WrappedBackend:
 ALL_COUNTS = {name: 0 for name in READER_TABLES}
 
 
-def test_reader_tables_are_the_eight_backup_tables() -> None:
-    assert len(READER_TABLES) == 8
+def test_reader_tables_are_the_nine_backup_tables() -> None:
+    assert len(READER_TABLES) == 9
     assert set(READER_TABLES) == {
         "users", "sign_words", "sign_sentences", "quiz_logs", "user_bookmarks",
-        "user_quiz_notes", "sentence_submissions", "bot_health",
+        "user_quiz_notes", "sentence_submissions", "deletion_requests", "bot_health",
     }
 
 
 def test_reader_ok_rules() -> None:
     assert reader_ok(ReaderCheck(dict(ALL_COUNTS), True, None)) is True
 
-    seven = {name: 0 for name in READER_TABLES[:-1]}
-    assert reader_ok(ReaderCheck(seven, True, None)) is False
+    all_but_last = {name: 0 for name in READER_TABLES[:-1]}
+    assert reader_ok(ReaderCheck(all_but_last, True, None)) is False
     assert reader_ok(ReaderCheck(dict(ALL_COUNTS), False, None)) is False
     assert reader_ok(ReaderCheck(dict(ALL_COUNTS), True, "boom")) is False
 

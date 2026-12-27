@@ -20,7 +20,13 @@ from discord.ext import commands
 from database import Database, Row
 # 보상 밸런스는 utils/rewards.py 한 곳에서 관리합니다.
 # (cogs 끼리 import 하면 확장 모듈이 두 번 만들어지므로 공용 값은 utils 에 둡니다)
-from utils.rewards import MAX_DAILY_QUIZ_REWARDS, SENTENCE_EXP, SENTENCE_POINTS
+from utils.rewards import (
+    EXP_PER_LEVEL,
+    MAX_DAILY_QUIZ_REWARDS,
+    SENTENCE_EXP,
+    SENTENCE_POINTS,
+    level_progress,
+)
 
 log = logging.getLogger(__name__)
 
@@ -41,23 +47,14 @@ HELP_TEXT = (
     "\n**📜 문장 수어 · 실전 회화**\n"
     "`/문장수어` — 속담 · 명언 · 일상/VRChat 회화를 수어 어순으로 옮기고 스레드에서 토론하기\n"
     "\n**👤 개인 프로필**\n"
-    "`/내정보` — 내 레벨 · 포인트 · 연속 출석일 · 오늘 퀴즈 보상 확인"
+    "`/내정보` — 내 레벨 · 포인트 · 연속 출석일 · 오늘 퀴즈 보상 확인\n"
+    "`/내기록삭제` — 봇에 저장된 내 기록 모두 지우기"
 )
 
 # /내정보 설정
 KST = timezone(timedelta(hours=9))  # 출석 날짜 기준 (cogs/sign_language.py 의 KST 와 같아야 합니다)
-EXP_PER_LEVEL = 100                 # 경험치 100마다 레벨 1 상승 (30 exp → 레벨 1, 130 exp → 레벨 2)
 LEVEL_BAR_LENGTH = 10
 COLOR_PROFILE = discord.Color.from_rgb(126, 179, 255)
-
-
-def level_progress(exp: int) -> tuple[int, int]:
-    """
-    경험치로 레벨을 계산합니다. 반환: (레벨, 이번 레벨에서 쌓은 경험치)
-    ※ DB 의 users.level 은 지금까지 올려 주는 곳이 없어 늘 1이므로, 표시할 때 경험치로 계산합니다.
-    """
-    exp = max(0, exp)
-    return exp // EXP_PER_LEVEL + 1, exp % EXP_PER_LEVEL
 
 
 def streak_text(user: Row | None, today: date) -> str:

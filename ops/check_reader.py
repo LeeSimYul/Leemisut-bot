@@ -1,5 +1,5 @@
 """
-읽기 전용 계정 점검: 표 8개를 모두 읽을 수 있고, 쓰기는 거부되는지 봅니다.
+읽기 전용 계정 점검: 표 9개를 모두 읽을 수 있고, 쓰기는 거부되는지 봅니다.
 
 설치 직후 사용자가 직접 돌립니다:  python ops\\run_job.py check-reader
 출력은 표 이름과 행 수뿐입니다. 학생 데이터 값과 DB 주소는 출력하지 않습니다.
@@ -112,7 +112,7 @@ async def main_async() -> int:
 
     _print_report(check)
     if reader_ok(check):
-        print("[정상] 읽기 계정이 표 8개를 읽고, 쓰기는 거부됩니다.")
+        print(f"[정상] 읽기 계정이 표 {len(READER_TABLES)}개를 읽고, 쓰기는 거부됩니다.")
         return 0
     print("[확인 필요] 읽기 계정 설정을 확인해 주세요 (sql/reader_role.sql).")
     return 1

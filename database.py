@@ -120,6 +120,12 @@ POOL_IDLE_LIFETIME = 180.0
 CONNECT_RETRIES = 3          # Neon 등은 절전에서 깨어나며 첫 연결이 실패할 수 있습니다
 CONNECT_RETRY_DELAY = 2.0    # 초
 
+# /내기록삭제 가 지우는 표. (users 는 잠금 때문에 맨 마지막에 따로 지웁니다)
+# 회원 기록 표를 새로 만들면 여기에도 넣어 주세요. 빠뜨리면 tests/test_privacy.py 가 실패합니다.
+USER_DATA_TABLES = ("quiz_logs", "user_quiz_notes", "user_bookmarks", "sentence_submissions")
+# 일 - 삭제 요청 목록 보관 기간. 가장 오래된 월간 백업(집 PC · 12개)이 사라질 때까지입니다.
+DELETION_KEEP_DAYS = 366
+
 # 저장할 컬럼 순서 (튜플 순서와 동일하게 유지해 주세요)
 COLUMNS = (
     "word_name", "meaning", "video_url", "image_url", "category", "detail_url", "image_urls", "aliases",
@@ -233,6 +239,13 @@ SQLITE_SCHEMA: tuple[str, ...] = (
     "ON sentence_submissions(user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_sentence "
     "ON sentence_submissions(sentence_id)",
+    # 본인이 /내기록삭제 로 기록을 지운 사람. 옛 백업을 복구했을 때 다시 지우는 데만 씁니다.
+    """
+    CREATE TABLE IF NOT EXISTS deletion_requests (
+        user_id    INTEGER PRIMARY KEY,            -- 디스코드 유저 ID
+        deleted_at TEXT    NOT NULL                -- 마지막으로 지운 시각 (ISO 8601, UTC)
+    )
+    """,
     # 헬스비트: 봇이 5분마다 한 행(id=1)을 갱신합니다. (/상태 · 외부 점검용)
     """
     CREATE TABLE IF NOT EXISTS bot_health (
@@ -335,6 +348,12 @@ POSTGRES_SCHEMA: tuple[str, ...] = (
     "ON sentence_submissions(user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_sentence "
     "ON sentence_submissions(sentence_id)",
+    """
+    CREATE TABLE IF NOT EXISTS deletion_requests (
+        user_id    BIGINT PRIMARY KEY,
+        deleted_at TEXT   NOT NULL
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS bot_health (
         id          SMALLINT    PRIMARY KEY CHECK (id = 1),
@@ -1961,6 +1980,57 @@ class Database:
             (user_id, start_utc, end_utc),
         )
         return bool(row and int(row["cnt"]))
+
+    # ── 내 기록 삭제 (/내기록삭제) ─────────────────────────────────
+    async def get_user_data_counts(self, user_id: int) -> dict[str, int]:
+        """이 유저의 기록이 표마다 몇 건인지. (users 행은 get_user 로 따로 봅니다)"""
+        counts: dict[str, int] = {}
+        for table in USER_DATA_TABLES:
+            row = await self.backend.fetch_one(
+                f"SELECT COUNT(*) AS cnt FROM {table} WHERE user_id = ?", (user_id,)
+            )
+            counts[table] = int(row["cnt"]) if row else 0
+        return counts
+
+    async def delete_user_data(
+        self, user_id: int, *, deleted_at: str | None = None
+    ) -> dict[str, int]:
+        """
+        이 유저의 기록을 모두 지우고 삭제 요청 목록에 적습니다. 반환: 표마다 지운 행 수
+
+        한 트랜잭션이라 중간에 실패하면 아무것도 지워지지 않습니다.
+        deleted_at 은 복구한 백업에 예전 요청을 다시 적용할 때만 씁니다. (scripts/forget_users.py)
+        """
+        async with self.backend.transaction():
+            await self._lock_user_row(user_id)  # 보상 지급과 겹치면 한쪽이 끝난 뒤에 진행합니다
+            deleted: dict[str, int] = {}
+            for table in USER_DATA_TABLES:
+                deleted[table] = await self.backend.execute(
+                    f"DELETE FROM {table} WHERE user_id = ?", (user_id,)
+                )
+            await self.backend.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+            await self.backend.execute(
+                """
+                INSERT INTO deletion_requests (user_id, deleted_at) VALUES (?, ?::text)
+                ON CONFLICT (user_id) DO UPDATE SET deleted_at = excluded.deleted_at
+                WHERE excluded.deleted_at > deletion_requests.deleted_at
+                """,
+                (user_id, deleted_at or _now_iso()),
+            )
+        return deleted
+
+    async def get_deletion_requests(self) -> list[Row]:
+        """삭제 요청 목록 (user_id, deleted_at). 오래된 순서입니다."""
+        return await self.backend.fetch_all(
+            "SELECT user_id, deleted_at FROM deletion_requests ORDER BY deleted_at, user_id"
+        )
+
+    async def purge_deletion_requests(self, now: datetime | None = None) -> int:
+        """보관 기간(DELETION_KEEP_DAYS)이 지난 삭제 요청을 지웁니다. 반환: 지운 수"""
+        cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=DELETION_KEEP_DAYS)
+        return await self.backend.execute(
+            "DELETE FROM deletion_requests WHERE deleted_at < ?::text", (cutoff.isoformat(),)
+        )
 
     # ── 헬스비트 (/상태 · 외부 점검) ───────────────────────────────
     def pool_status(self) -> str:
