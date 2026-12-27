@@ -194,7 +194,7 @@ SQLITE_SCHEMA: tuple[str, ...] = (
         log_id     INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id    INTEGER NOT NULL,                 -- 디스코드 유저 ID
         word_id    INTEGER NOT NULL,                 -- sign_words.word_id
-        is_correct INTEGER NOT NULL,                 -- 1 정답 / 0 오답 · 시간 초과
+        is_correct INTEGER NOT NULL,                 -- 1 정답 / 0 오답 (2026-12 까지는 시간 초과도 0)
         solved_at  TEXT    NOT NULL,                 -- ISO 8601 (UTC)
         quiz_type  TEXT    NOT NULL DEFAULT 'normal' -- 'normal' /수어퀴즈 · 'review' /복습퀴즈
     )
@@ -1804,7 +1804,7 @@ class Database:
         self, user_id: int, word_id: int, *, quiz_type: str = QUIZ_TYPE_NORMAL
     ) -> int:
         """
-        오답(시간 초과 포함)을 기록하고 오답노트에 담습니다. 반환: 이 단어의 누적 오답 횟수
+        오답을 기록하고 오답노트에 담습니다. 반환: 이 단어의 누적 오답 횟수
 
         - 처음 틀린 단어 : 새로 담습니다. (wrong_count = 1)
         - 이미 있는 단어 : wrong_count + 1, 마지막 오답 시각 갱신,

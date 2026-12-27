@@ -107,3 +107,31 @@ async def test_quiz_never_offers_two_names_of_the_same_sign(db) -> None:
         view = await ask(cog)
         shown = {b.word_id for b in view.children if hasattr(b, "word_id")}
         assert len(shown) == 4 and len(shown & twins) == 1
+
+
+# ── 시간 초과는 오답이 아닙니다 ─────────────────────────────────
+async def test_question_waits_ten_minutes_and_does_not_rush(db) -> None:
+    interaction = click()
+    view = await ask(make_cog(db), interaction=interaction)
+    assert view.timeout == 600
+    text = interaction.followup.send.await_args.kwargs["embed"].description
+    assert "초**" not in text and "천천히" in text
+
+
+@pytest.mark.parametrize("command", ["sign_quiz", "review_quiz"])
+async def test_running_out_of_time_shows_the_answer_without_recording(db, command: str) -> None:
+    word_id = int((await db.get_random_words(1))[0]["word_id"])
+    await db.record_quiz_wrong(ME, word_id)
+    view = await ask(make_cog(db), command)
+    await view.on_timeout()
+
+    shown = view.message.edit.await_args.kwargs["embed"]
+    assert view.answer["word_name"] in shown.title
+    assert "오답으로 세지 않았어요" in shown.description
+    (note,) = await db.get_user_wrong_words(ME)
+    assert int(note["wrong_count"]) == 1  # 처음에 틀린 한 번 그대로
+    assert len(await db.backend.fetch_all("SELECT 1 FROM quiz_logs")) == 1
+
+    late = await answer(view, True)  # 늦게 도착한 클릭도 기록하지 않습니다
+    late.edit_original_response.assert_not_awaited()
+    assert len(await db.backend.fetch_all("SELECT 1 FROM quiz_logs")) == 1

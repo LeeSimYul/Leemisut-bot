@@ -40,12 +40,12 @@ cogs/sign_language.py
    - 0건                                  → 국립국어원 한국수어사전에서 찾아보는 링크 버튼
    메뉴에서 고른 단어 카드는 고른 사람에게만 열립니다. 메뉴는 누구나 쓸 수 있고, 페이지는 검색한 사람만 넘깁니다.
    (공용 컴포넌트: utils/paginator.py)
-■ 오답노트: /수어퀴즈 · /복습퀴즈 에서 틀린 단어(시간 초과 포함)는 user_quiz_notes 에 자동으로
-   쌓입니다. /오답노트 로 많이 틀린 순서대로 보고, /복습퀴즈 로 맞히면 해결(마스터)됩니다.
+■ 오답노트: 퀴즈에서 틀린 단어는 user_quiz_notes 에 자동으로 쌓입니다. (시간 초과는 오답이 아닙니다)
+   /오답노트 로 많이 틀린 순서대로 보고, /복습퀴즈 로 맞히면 해결(마스터)됩니다.
    /오답노트 의 '자세히 보기' 메뉴로 단어를 고르면 사진 · 설명 · 링크 카드가 나에게만 열립니다.
    /수어퀴즈 정답은 오답노트를 바꾸지 않습니다. (해결은 /복습퀴즈 로만)
 ■ /수어퀴즈 는 30% 확률로 오답노트의 미해결 단어를 정답으로 내는 복습 문제를 냅니다.
-   풀이 결과(정답 · 오답 · 시간 초과)는 모두 quiz_logs 에 기록됩니다.
+   풀이 결과(정답 · 오답)는 모두 quiz_logs 에 기록됩니다.
 ■ 퀴즈 카드·버튼·채점 결과는 명령어를 부른 본인에게만 보입니다. (ephemeral · 채널 도배 방지)
 ■ 보상 수치와 하루 상한선은 utils/rewards.py 한 곳에서 관리합니다.
    /수어퀴즈 · /복습퀴즈 는 상한을 따로 세며, 상한을 채운 뒤에도 풀이와 학습 기록은 계속됩니다.
@@ -104,7 +104,8 @@ log = logging.getLogger(__name__)
 # ── 설정값 ──────────────────────────────────────────────────────
 KST = timezone(timedelta(hours=9))  # zoneinfo는 Windows에서 tzdata가 필요해서 고정 오프셋 사용
 QUIZ_POOL = 12      # 한 문제를 만들 때 뽑는 무작위 단어 수 (정답과 같은 수어를 빼도 보기 4개가 되도록 넉넉히)
-QUIZ_TIMEOUT = 45  # 초 - /수어퀴즈 · /복습퀴즈 공통 제한 시간
+# 초 - 문제를 두고 기다려 주는 시간. 영상까지 보고 천천히 고를 수 있게 길게 둡니다. (상호작용 토큰 15분 안)
+QUIZ_TIMEOUT = 600.0
 # 보상 수치(REWARD_* · DAILY_* · REVIEW_REWARD_*)와 하루 상한선은 utils/rewards.py 에 있습니다.
 SEARCH_PICK_PAGE_SIZE = 25    # /수어검색 고르기 메뉴 한 페이지 (디스코드 선택 메뉴 최대 25개)
 SEARCH_VIEW_TIMEOUT = 300.0   # 초 - /수어검색 메뉴가 잠기기까지 (마지막 조작 기준)
@@ -330,7 +331,7 @@ def build_quiz_embed(
         title=title,
         description=(
             f"{intro}이 수어 동작은 어떤 뜻일까요?\n"
-            f"**{QUIZ_TIMEOUT}초** 안에 아래 버튼에서 골라 주세요!"
+            "천천히 보고 아래에서 골라 주세요!"
         ),
         color=COLOR_QUIZ,
     )
@@ -356,7 +357,7 @@ class QuizOutcome:
 
 
 def notes_notice(outcome: QuizOutcome) -> str:
-    """오답 · 시간 초과 화면 맨 아래 안내. 오답노트에 담겼으면 누적 횟수를 함께 보여 줍니다."""
+    """오답 화면 맨 아래 안내. 오답노트에 담겼으면 누적 횟수를 함께 보여 줍니다."""
     if outcome.failed:
         return "⚠️ 기록을 저장하지 못해 오답노트에 담지 못했어요."
     if outcome.wrong_count > 0:
@@ -492,14 +493,14 @@ class SignQuizView(discord.ui.View):
         return False
 
     async def on_timeout(self) -> None:
+        """시간이 지나면 정답만 보여 줍니다. 고르지 않은 것이라 오답으로 세지도, 기록하지도 않습니다."""
         if self.answered:
             return
         self.answered = True
         self._reveal()
-
-        outcome = await self._record(False)  # 시간 초과도 오답으로 기록하고 오답노트에 담습니다
         self.embed.color = COLOR_TIMEOUT
-        self.embed.title, self.embed.description = self._timeout_message(outcome)
+        self.embed.title = f"⌛ 정답은 {self._answer_label()}"
+        self.embed.description = "시간이 지나 정답을 보여 드려요. 오답으로 세지 않았어요."
         self._finish_embed()
 
         if self.message is not None:
@@ -510,10 +511,9 @@ class SignQuizView(discord.ui.View):
 
     async def _record(self, is_correct: bool) -> QuizOutcome:
         """
-        풀이 결과를 기록합니다. (handle_answer · on_timeout 모두 answered 플래그 뒤에서 불러
-        한 문제에 한 번만 기록)
-          - 정답          : quiz_logs 기록 + 일일 상한선 안에서 보상 (오답노트는 그대로)
-          - 오답·시간 초과 : quiz_logs 기록 + 오답노트에 담기 (누적 횟수 +1)
+        풀이 결과를 기록합니다. (answered 플래그 뒤에서 불러 한 문제에 한 번만 기록)
+          - 정답 : quiz_logs 기록 + 일일 상한선 안에서 보상 (오답노트는 그대로)
+          - 오답 : quiz_logs 기록 + 오답노트에 담기 (누적 횟수 +1)
         DB 오류로 기록하지 못하면 used_today=-1 로 돌려줍니다. (상한선 도달과 구분하기 위한 값)
         """
         word_id = self.answer["word_id"]
@@ -571,12 +571,6 @@ class SignQuizView(discord.ui.View):
             f"{notes_notice(outcome)}",
         )
 
-    def _timeout_message(self, outcome: QuizOutcome) -> tuple[str, str]:
-        return (
-            f"⏰ 시간 초과! — 정답은 {self._answer_label()}",
-            f"다음엔 꼭 맞혀 봐요! 🤟\n{notes_notice(outcome)}",
-        )
-
     def _finish_embed(self) -> None:
         """정답 공개 후에만 설명 전문과 사전 링크(제목 · 버튼)를 붙입니다."""
         self.embed.clear_fields()
@@ -603,8 +597,8 @@ class ReviewQuizView(SignQuizView):
     """
     /복습퀴즈 문제. 버튼 · 시간 초과 · 비공개 처리 · 남의 클릭 차단은 SignQuizView 그대로이고,
     기록과 채점 문구만 다릅니다.
-      - 정답          : 오답노트에서 해결(마스터) + 하루 MAX_DAILY_REVIEW_REWARDS 회까지 복습 보상
-      - 오답·시간 초과 : 오답노트 누적 횟수 +1 (해결될 때까지 계속 출제 대상)
+      - 정답 : 오답노트에서 해결(마스터) + 하루 MAX_DAILY_REVIEW_REWARDS 회까지 복습 보상
+      - 오답 : 오답노트 누적 횟수 +1 (해결될 때까지 계속 출제 대상)
     """
 
     command_hint = "/복습퀴즈"
@@ -666,12 +660,6 @@ class ReviewQuizView(SignQuizView):
             f"고르신 답은 **{chosen.label}** 였어요.\n"
             "아래 설명과 영상으로 한 번 더 익혀 봐요! 💪\n"
             f"{self._still_open_notice(outcome)}",
-        )
-
-    def _timeout_message(self, outcome: QuizOutcome) -> tuple[str, str]:
-        return (
-            f"⏰ 시간 초과! — 정답은 {self._answer_label()}",
-            f"아래 설명과 영상으로 한 번 더 익혀 봐요! 🤟\n{self._still_open_notice(outcome)}",
         )
 
     @staticmethod
@@ -1275,7 +1263,7 @@ class SignLanguage(commands.Cog, name="수어"):
         # ephemeral=True 로 보내도 채점 화면까지 계속 비공개로 유지됩니다.
         #   - 버튼 클릭: interaction.response.edit_message() 가 같은 비공개 메시지를 고침
         #   - 시간 초과: 여기서 받은 WebhookMessage.edit() 가 상호작용 토큰으로 같은 메시지를 고침
-        #     (토큰 유효 15분 > QUIZ_TIMEOUT 45초라 안전)
+        #     (토큰 유효 15분 > QUIZ_TIMEOUT 10분이라 안전)
         # 디스코드가 사진 · 영상 버튼 때문에 거절(400)하면 그것만 빼고 보기 버튼은 둔 채 다시 보냅니다.
         view.message = await send_with_media_fallback(
             interaction.followup.send,
