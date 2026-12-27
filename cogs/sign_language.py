@@ -79,6 +79,7 @@ from utils.media import (
     send_with_media_fallback,
 )
 from utils.paginator import PageRenderer, SignPaginatorView, page_count
+from utils.quiz import build_choices
 from utils.rewards import (
     DAILY_EXP,
     DAILY_POINTS,
@@ -102,7 +103,7 @@ log = logging.getLogger(__name__)
 
 # ── 설정값 ──────────────────────────────────────────────────────
 KST = timezone(timedelta(hours=9))  # zoneinfo는 Windows에서 tzdata가 필요해서 고정 오프셋 사용
-QUIZ_CHOICES = 4
+QUIZ_POOL = 12      # 한 문제를 만들 때 뽑는 무작위 단어 수 (정답과 같은 수어를 빼도 보기 4개가 되도록 넉넉히)
 QUIZ_TIMEOUT = 45  # 초 - /수어퀴즈 · /복습퀴즈 공통 제한 시간
 # 보상 수치(REWARD_* · DAILY_* · REVIEW_REWARD_*)와 하루 상한선은 utils/rewards.py 에 있습니다.
 SEARCH_PICK_PAGE_SIZE = 25    # /수어검색 고르기 메뉴 한 페이지 (디스코드 선택 메뉴 최대 25개)
@@ -883,6 +884,7 @@ class SignLanguage(commands.Cog, name="수어"):
     def __init__(self, bot: commands.Bot, db: Database) -> None:
         self.bot = bot
         self.db = db
+        self.rng = random.Random()
         # 수형 사진을 봇이 직접 받아 첨부합니다. (명령어마다 defer 한 뒤에 부름)
         # 국립국어원 사진 서버는 http(80번)가 닫혀 있고 https(443번)만 열려 있어 https 로 받습니다.
         # (DB 주소 · 디스크 캐시 파일 이름은 원래 http 주소 그대로라 이미 옮겨 둔 캐시도 그대로 씁니다)
@@ -1237,28 +1239,24 @@ class SignLanguage(commands.Cog, name="수어"):
         # 30% 확률로 오답노트의 미해결 단어에서 정답을 고릅니다. (오답 복습)
         answer = await self._pick_review_answer(interaction.user.id)
         is_review = answer is not None
-        if answer is not None:
-            choices = await self._choices_with(answer)
-        else:
-            # 보기에 같은 단어명이 두 번 나오지 않도록 단어명 기준으로 뽑습니다.
-            choices = await self.db.get_random_words(QUIZ_CHOICES)
-
-        if len(choices) < 2:
-            await interaction.followup.send(
-                "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚", ephemeral=True
-            )
-            return
-
+        pool = await self.db.get_random_words(QUIZ_POOL)
         if answer is None:
             # 정답은 '보여 줄 미디어가 있는' 단어 중에서 고릅니다.
-            playable = [w for w in choices if has_quiz_media(w)]
+            playable = [w for w in pool if has_quiz_media(w)]
             if not playable:
                 await interaction.followup.send(
                     "보여 드릴 수어 자료를 찾지 못했어요 😢 잠시 후 다시 시도해 주세요!",
                     ephemeral=True,
                 )
                 return
-            answer = random.choice(playable)
+            answer = self.rng.choice(playable)
+
+        choices = build_choices(answer, [], pool, self.rng)
+        if len(choices) < 2:
+            await interaction.followup.send(
+                "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚", ephemeral=True
+            )
+            return
 
         embed, content = build_quiz_embed(
             answer,
@@ -1289,19 +1287,11 @@ class SignLanguage(commands.Cog, name="수어"):
         REVIEW_PROBABILITY(30%) 확률로 오답노트의 미해결 단어에서 복습 문제의 정답을 고릅니다.
         미해결 오답이 없거나, 보여 줄 미디어가 있는 오답이 없으면 None → 기존처럼 무작위 출제.
         """
-        if random.random() >= REVIEW_PROBABILITY:
+        if self.rng.random() >= REVIEW_PROBABILITY:
             return None  # 70% 는 DB를 조회하지 않고 바로 무작위 출제
         wrong_words = await self.db.get_user_wrong_words(user_id, limit=REVIEW_POOL_SIZE)
         playable = [w for w in wrong_words if has_quiz_media(w)]
-        return random.choice(playable) if playable else None
-
-    async def _choices_with(self, answer: Row) -> list[Row]:
-        """보기 = 정답 + 이름이 다른 무작위 단어들. (같은 이름이 보기에 두 번 뜨지 않게, 섞어서)"""
-        others = await self.db.get_random_words(QUIZ_CHOICES)
-        distractors = [w for w in others if w["word_name"] != answer["word_name"]]
-        choices = [answer, *distractors[: QUIZ_CHOICES - 1]]
-        random.shuffle(choices)  # 정답이 늘 첫 번째 버튼에 오지 않도록 섞습니다
-        return choices
+        return self.rng.choice(playable) if playable else None
 
     # ── /오답노트 ────────────────────────────────────────────────
     @app_commands.command(
@@ -1376,8 +1366,8 @@ class SignLanguage(commands.Cog, name="수어"):
             return
 
         # 많이 틀린 단어일수록 자주 나오도록 누적 오답 횟수를 가중치로 씁니다.
-        answer = random.choices(playable, weights=[w["wrong_count"] for w in playable], k=1)[0]
-        choices = await self._choices_with(answer)
+        answer = self.rng.choices(playable, weights=[w["wrong_count"] for w in playable], k=1)[0]
+        choices = build_choices(answer, [], await self.db.get_random_words(QUIZ_POOL), self.rng)
         if len(choices) < 2:
             await interaction.followup.send(
                 "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚", ephemeral=True

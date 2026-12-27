@@ -1,4 +1,4 @@
-"""수업 연결 - 단어 알아듣기 · 복습 날짜 · 출제 순서 · 보기 고르기."""
+"""수업 연결 - 단어 알아듣기 · 복습 날짜 · 출제 순서."""
 from __future__ import annotations
 
 import random
@@ -8,7 +8,6 @@ import pytest
 
 from utils.lesson import (
     SESSION_SIZE,
-    build_choices,
     lesson_label,
     load_word_ids,
     match_terms,
@@ -126,22 +125,3 @@ def test_words_deleted_from_the_dictionary_do_not_block_the_finish() -> None:
     """3개 중 답한 2개가 사전에서 지워져도, DB 에는 답이 2개 있으므로 남은 1개로 끝나야 합니다."""
     goal, questions = pick_questions(words(3)[2:], answered={1, 2}, weak=[], rng=random.Random(1))
     assert (goal, ids(questions)) == (3, [3])
-
-
-# ── 보기 ───────────────────────────────────────────────────────
-def test_choices_use_lesson_words_before_dictionary_words() -> None:
-    pool, fillers = words(5), [word(90, "사전1"), word(91, "사전2"), word(92, "사전3")]
-    for seed in range(20):
-        choices = build_choices(pool[0], pool, fillers, random.Random(seed))
-        assert len(choices) == 4 and 1 in ids(choices)
-        assert max(ids(choices)) <= 5
-
-
-def test_choices_never_repeat_a_name() -> None:
-    pool = [word(3, "배"), word(4, "배"), word(1, "안녕하세요")]
-    fillers = [word(80, "안녕하세요"), word(81, "배"), word(82, "사과"), word(83, "나무")]
-    for seed in range(20):
-        choices = build_choices(pool[0], pool, fillers, random.Random(seed))
-        names = [c["word_name"] for c in choices]
-        assert len(names) == len(set(names)) == 4
-        assert 3 in ids(choices) and 4 not in ids(choices)

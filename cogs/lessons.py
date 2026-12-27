@@ -38,7 +38,6 @@ from utils.lesson import (
     MAX_LESSON_WORDS,
     REVIEW_DAYS,
     SESSION_SIZE,
-    build_choices,
     lesson_label,
     load_word_ids,
     match_terms,
@@ -49,6 +48,7 @@ from utils.lesson import (
     short_date,
 )
 from utils.media import Photo, link_buttons, secure_url, send_with_media_fallback
+from utils.quiz import build_choices
 from utils.rewards import LESSON_EXP, LESSON_POINTS
 from utils.word_card import (
     add_full_text_field,

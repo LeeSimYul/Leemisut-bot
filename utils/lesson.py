@@ -21,7 +21,6 @@ from utils.word_index import WordIndex, WordMatch
 REVIEW_DAYS = (1, 3, 7)  # 등록한 날부터 며칠 뒤에 복습할지
 MAX_LESSON_WORDS = 10    # 수업 하나에 담을 수 있는 단어 수
 SESSION_SIZE = 10        # [복습 시작] 한 번에 내는 최대 문제 수
-CHOICES = 4              # 보기 수
 
 _SEPARATORS = re.compile(r"[,，、;/·\n]+")
 _EDGE = " .!?~'\"[](){}"  # 낱말 앞뒤에 붙은 기호
@@ -114,20 +113,3 @@ def pick_questions(
     left.sort(key=lambda word: order.get(int(word["word_id"]), len(order)))
     remaining = goal - len(answered)
     return goal, left[: remaining if remaining > 0 else SESSION_SIZE]
-
-
-def build_choices(
-    answer: Any, lesson_words: Sequence[Any], fillers: Sequence[Any], rng: random.Random
-) -> list[Any]:
-    """보기 = 정답 + 같은 수업의 단어 → 모자라면 사전 단어. (같은 이름은 한 번만 · 순서는 섞음)"""
-    others = list(lesson_words)
-    rng.shuffle(others)
-    choices, names = [answer], {answer["word_name"]}
-    for word in (*others, *fillers):
-        if len(choices) == CHOICES:
-            break
-        if word["word_name"] not in names:
-            names.add(word["word_name"])
-            choices.append(word)
-    rng.shuffle(choices)
-    return choices
