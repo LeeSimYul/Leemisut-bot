@@ -48,7 +48,7 @@ def test_backup_success(seeded_db: Any, run: Any, tmp_path: Path) -> None:
     manifest = json.loads((tmp_path / "daily" / f"{NAME}.manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) >= {"created_at", "bot_version", "seconds", "tables", "missing_images",
                              "findings"}
-    assert len(manifest["tables"]) == 9
+    assert len(manifest["tables"]) == 12
     assert manifest["tables"]["sign_words"]["rows"] == 4
     assert len(manifest["tables"]["sign_words"]["sha256"]) == 64
     assert manifest["bot_version"] == "abc1234"

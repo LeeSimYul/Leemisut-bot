@@ -52,6 +52,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from database import Database, Row
+from utils.interactions import ERROR_MESSAGE, run_safely, send_error
 from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS
 from utils.sentence_seed import SEED_SENTENCES
 from utils.word_index import WordIndex, WordMatch
@@ -76,7 +77,6 @@ MISSING_TERMS_SHOWN = 8      # 찾지 못한 낱말을 몇 개까지 보여 줄�
 THREAD_AUTO_ARCHIVE = 10080  # 분 (7일) - 대화가 없으면 이만큼 뒤 스레드가 보관됩니다 (제출하면 다시 열림)
 THREAD_NAME_PREFIX = "💬 수어 토론: "
 THREAD_NAME_LIMIT = 100      # 디스코드 스레드 이름 최대 길이
-ERROR_MESSAGE = "앗, 조교가 잠깐 헷갈렸어요 😵 잠시 후 다시 시도해 주세요!"
 MISSING_SENTENCE_MESSAGE = "이 문장을 찾을 수 없어요 🥲 `/문장수어` 로 새 문장을 받아 주세요."
 
 # 디스코드 오류 코드
@@ -281,31 +281,6 @@ def sentences_cog(interaction: discord.Interaction) -> Sentences | None:
     return cog if isinstance(cog, Sentences) else None
 
 
-async def send_error(interaction: discord.Interaction, message: str = ERROR_MESSAGE) -> None:
-    try:
-        if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=True)
-        else:
-            await interaction.response.send_message(message, ephemeral=True)
-    except discord.HTTPException:
-        log.warning("오류 안내 메시지를 보내지 못했습니다.")
-
-
-async def run_safely(interaction: discord.Interaction, action: str, coro: Any) -> None:
-    """버튼 · 메뉴 처리 중 오류가 나면 로그를 남기고 누른 사람에게만 알립니다."""
-    try:
-        await coro
-    except discord.NotFound as error:
-        if error.code == 10062:  # 만료된 상호작용 - 알릴 곳이 없습니다
-            log.warning("만료된 상호작용 (10062): %s", action)
-            return
-        log.exception("문장 수어 %s 처리 중 오류", action)
-        await send_error(interaction)
-    except Exception:
-        log.exception("문장 수어 %s 처리 중 오류", action)
-        await send_error(interaction)
-
-
 class WriteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"sentence:write:(?P<id>\d+)"):
     """[✍️ 내 수어문 작성하기] → 모달 창"""
 
@@ -330,7 +305,7 @@ class WriteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"sentence
     async def callback(self, interaction: discord.Interaction) -> None:
         cog = sentences_cog(interaction)
         if cog is not None:
-            await run_safely(interaction, "작성", cog.open_submission_modal(interaction, self.sentence_id))
+            await run_safely(interaction, "문장 수어 작성", cog.open_submission_modal(interaction, self.sentence_id))
 
 
 class GlossButton(discord.ui.DynamicItem[discord.ui.Button], template=r"sentence:gloss:(?P<id>\d+)"):
@@ -357,7 +332,7 @@ class GlossButton(discord.ui.DynamicItem[discord.ui.Button], template=r"sentence
     async def callback(self, interaction: discord.Interaction) -> None:
         cog = sentences_cog(interaction)
         if cog is not None:
-            await run_safely(interaction, "참고 예시", cog.show_gloss(interaction, self.sentence_id))
+            await run_safely(interaction, "문장 수어 참고 예시", cog.show_gloss(interaction, self.sentence_id))
 
 
 class WordSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"sentence:word:(?P<id>\d+)"):
@@ -384,7 +359,7 @@ class WordSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"sentence:
         cog = sentences_cog(interaction)
         if cog is not None and self.item.values:
             await run_safely(
-                interaction, "관련 단어",
+                interaction, "문장 수어 관련 단어",
                 cog.show_related_word(interaction, self.sentence_id, int(self.item.values[0])),
             )
 
@@ -467,7 +442,7 @@ class MyWordsView(discord.ui.View):
     async def _on_select(self, interaction: discord.Interaction) -> None:
         match = self.matches.get(int(self.select.values[0]))
         if match is not None:
-            await run_safely(interaction, "내가 쓴 단어", self.cog.show_my_word(interaction, match, self))
+            await run_safely(interaction, "문장 수어 내가 쓴 단어", self.cog.show_my_word(interaction, match, self))
 
     async def on_timeout(self) -> None:
         if self.message is not None:

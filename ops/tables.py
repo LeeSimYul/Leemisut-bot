@@ -1,4 +1,4 @@
-"""백업 대상 표 9개: 복원 도구(migrate_to_cloud)의 8개 + 하트비트 표. 표마다 정렬 열을 정해 해시를 안정시킵니다."""
+"""백업 대상 표 12개: 복원 도구(migrate_to_cloud)의 11개 + 하트비트 표. 표마다 정렬 열을 정해 해시를 안정시킵니다."""
 from __future__ import annotations
 
 from migrate_to_cloud import TABLES, TableSpec
@@ -12,6 +12,9 @@ ORDER_BY: dict[str, tuple[str, ...]] = {
     "user_bookmarks": ("user_id", "word_id"),
     "user_quiz_notes": ("id",),
     "sentence_submissions": ("id",),
+    "lessons": ("id",),
+    "lesson_reviews": ("id",),
+    "lesson_answers": ("review_id", "user_id", "word_id"),
     "deletion_requests": ("user_id",),
     "bot_health": ("id",),
 }

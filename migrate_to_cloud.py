@@ -97,6 +97,21 @@ TABLES: tuple[TableSpec, ...] = (
         ("id", "sentence_id", "user_id", "submission_text", "created_at"),
         id_column="id",
     ),
+    # 수업 연결: 등록한 수업 · 올린 복습 글 · 회원의 답.
+    TableSpec(
+        "lessons",
+        ("id", "guild_id", "channel_id", "title", "word_ids", "lesson_date", "created_at"),
+        id_column="id",
+    ),
+    TableSpec(
+        "lesson_reviews",
+        ("id", "channel_id", "review_date", "word_ids", "message_id", "created_at"),
+        id_column="id",
+    ),
+    TableSpec(
+        "lesson_answers",
+        ("review_id", "user_id", "word_id", "is_correct", "is_final", "answered_at"),
+    ),
     # 본인이 지운 사람 목록. 복원한 뒤 scripts/forget_users.py 가 이 목록으로 다시 지웁니다.
     TableSpec(
         "deletion_requests",

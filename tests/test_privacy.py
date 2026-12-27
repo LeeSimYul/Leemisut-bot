@@ -23,6 +23,7 @@ async def fill(db: Database, user_id: int) -> None:
     await db.record_quiz_reward(user_id, second, TODAY, points=10, exp=10, max_daily_rewards=10)
     await db.toggle_bookmark(user_id, first)
     await db.record_sentence_submission(user_id, 1, "[안녕]", TODAY, points=10, exp=15)
+    await db.record_lesson_answer(user_id, 1, second, True, TODAY, goal=1, points=10, exp=10)
 
 
 async def rows_of(db: Database, user_id: int) -> dict[str, int]:
@@ -49,7 +50,9 @@ async def test_delete_removes_only_my_rows(db) -> None:
     await fill(db, ME)
     await fill(db, OTHER)
     before = await rows_of(db, OTHER)
-    expected = {"quiz_logs": 2, "user_quiz_notes": 1, "user_bookmarks": 1, "sentence_submissions": 1}
+    expected = {
+        "quiz_logs": 2, "user_quiz_notes": 1, "user_bookmarks": 1, "sentence_submissions": 1, "lesson_answers": 1,
+    }
     assert await db.get_user_data_counts(ME) == expected
 
     assert await db.delete_user_data(ME) == expected
@@ -129,7 +132,10 @@ async def test_command_shows_summary_and_deletes_nothing_yet(db) -> None:
     before = await rows_of(db, ME)
     sent = await open_view(db)
     text = sent["embed"].description
-    for part in ("포인트 25", "연속 출석 1일", "퀴즈 기록 2건", "오답노트 1개", "단어장 1개", "수어문 1건", "되돌릴 수 없어요"):
+    for part in (
+        "포인트 35", "연속 출석 1일", "퀴즈 기록 2건", "오답노트 1개", "단어장 1개", "수어문 1건", "수업 복습 1문제",
+        "되돌릴 수 없어요",
+    ):
         assert part in text
     assert "토론 스레드" in text
     assert sent["ephemeral"] is True
