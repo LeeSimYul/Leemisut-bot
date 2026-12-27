@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from utils.rewards import EXP_PER_LEVEL, level_progress
-from cogs.sentences import clean_submission, format_gloss
+from cogs.sentences import QUESTION_PROMPT_WH, clean_submission, discussion_intro, format_gloss
 from utils.sentence_seed import ALL_SENTENCES, validate
 
 
@@ -20,6 +20,14 @@ def test_format_gloss_numbers_clauses() -> None:
     text = format_gloss("나 말 가다 / 너 오다")
     assert text.count("\n") == 1 and "`나`" in text
     assert format_gloss("") == "-"
+
+
+def test_format_gloss_keeps_a_phrase_in_one_box() -> None:
+    """'할 수 있다' 처럼 띄어 쓰는 표현은 밑줄로 이어 적고, 화면에는 띄어쓰기로 보입니다."""
+    assert format_gloss("내일 시간 할_수_있다(파)?") == "`내일` `시간` `할 수 있다(파)?`"
+    card = {"ksl_gloss": "만나다 몇_시?", "korean_text": "몇 시에 만날까요?", "category": "일상회화"}
+    assert QUESTION_PROMPT_WH in discussion_intro(card)
+    assert not any("_" in format_gloss(s.ksl_gloss) for s in ALL_SENTENCES)
 
 
 def test_seed_sentences_are_valid_and_unique() -> None:

@@ -67,7 +67,7 @@ from utils.expressions import (
 from utils.interactions import ERROR_MESSAGE, run_safely, send_error, send_private
 from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS, reward_text
 from utils.sentence_seed import DAILY_CATEGORIES, SEED_SENTENCES
-from utils.word_index import WordIndex, WordMatch
+from utils.word_index import WordIndex, WordMatch, tokenize
 
 log = logging.getLogger(__name__)
 
@@ -155,11 +155,11 @@ def clean_submission(text: str) -> str:
 
 
 def format_gloss(gloss: str) -> str:
-    """'나 말 가다 / 너 말 오다' → 절마다 한 줄, 단어마다 칸을 나눠 보여 줍니다."""
+    """'나 말 가다 / 너 말 오다' → 절마다 한 줄, 단어마다 칸을 나눠 보여 줍니다. ('할_수_있다' 는 한 칸)"""
     clauses = [clause.strip() for clause in gloss.split("/") if clause.strip()]
     lines = []
     for index, clause in enumerate(clauses):
-        words = " ".join(f"`{word}`" for word in clause.replace("`", "'").split())
+        words = " ".join(f"`{word.replace('_', ' ')}`" for word in clause.replace("`", "'").split())
         mark = CIRCLED_NUMBERS[index] if len(clauses) > 1 and index < len(CIRCLED_NUMBERS) else ""
         lines.append(f"**{mark}** {words}" if mark else words)
     return "\n".join(lines) or "-"
@@ -167,7 +167,7 @@ def format_gloss(gloss: str) -> str:
 
 def discussion_intro(sentence: Row) -> str:
     """스레드 첫 메시지. 공통 화두 + 문장 특성(질문 · 부정 · 갈래)에 맞춘 질문 하나."""
-    gloss_words = [word.rstrip("?") for word in sentence["ksl_gloss"].replace("/", " ").split()]
+    gloss_words = tokenize(sentence["ksl_gloss"])
     is_question = sentence["korean_text"].rstrip().endswith("?") or sentence["ksl_gloss"].rstrip().endswith("?")
     if is_question:
         extra = QUESTION_PROMPT_WH if any(w in QUESTION_WORDS for w in gloss_words) else QUESTION_PROMPT_YN
