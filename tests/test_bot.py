@@ -27,6 +27,27 @@ def test_main_uses_no_privileged_intents(monkeypatch: pytest.MonkeyPatch) -> Non
     assert bot.help_command is None
 
 
+async def test_mentions_and_foreign_commands_stay_quiet(caplog: pytest.LogCaptureFixture) -> None:
+    """같은 봇 계정을 쓰는 다른 서비스(MEE6)의 /help 와 멘션은 우리 일이 아닙니다. 오류로 남기지 않습니다."""
+    import main
+    from discord import app_commands
+
+    bot = main.ImisutBot()
+    bot.process_commands = AsyncMock()  # type: ignore[method-assign]
+    await bot.on_message(MagicMock(content="<@1> 안녕"))
+    bot.process_commands.assert_not_awaited()
+
+    interaction = MagicMock(command=None)
+    with caplog.at_level("INFO"):
+        await bot.tree.on_error(interaction, app_commands.CommandNotFound("help", []))
+    assert [record.levelname for record in caplog.records] == ["INFO"] and "help" in caplog.text
+    interaction.response.send_message.assert_not_called()
+
+    caplog.clear()
+    await bot.tree.on_error(interaction, app_commands.AppCommandError("진짜 오류"))
+    assert "ERROR" in [record.levelname for record in caplog.records]
+
+
 async def test_sync_is_skipped_when_a_cog_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     import main
 

@@ -30,6 +30,7 @@ from pathlib import Path
 
 import discord
 from aiohttp import ClientError
+from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
@@ -87,6 +88,19 @@ def _count_admins() -> int:
         return 0
 
 
+class ImisutTree(app_commands.CommandTree):
+    async def on_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+        """
+        우리 것이 아닌 명령어는 조용히 넘깁니다.
+        같은 봇 계정을 MEE6(봇 꾸미기) 같은 다른 서비스와 함께 쓰면 그쪽 명령어(/help 등)도 이 봇에 옵니다.
+        그 서비스가 대답하므로 여기서는 응답하지 않습니다.
+        """
+        if isinstance(error, app_commands.CommandNotFound):
+            log.info("다른 서비스의 명령어라 넘어갑니다: /%s", error.name)
+            return
+        await super().on_error(interaction, error)
+
+
 class ImisutBot(commands.Bot):
     def __init__(self) -> None:
         # 슬래시 명령어만 쓰므로 특권 인텐트(message_content · members)는 요청하지 않습니다.
@@ -95,6 +109,7 @@ class ImisutBot(commands.Bot):
             command_prefix=commands.when_mentioned,
             help_command=None,
             intents=discord.Intents.default(),
+            tree_cls=ImisutTree,
         )
         self.db = Database(DB_PATH, seed_mock=env_flag(SEED_MOCK_WORDS_ENV))
         self.ready_count = 0  # on_ready 실행 횟수 (첫 접속인지 재접속인지 구분용)
@@ -125,6 +140,9 @@ class ImisutBot(commands.Bot):
         await self.load_cogs()
         await self.sync_commands()
         self.heartbeat.start()
+
+    async def on_message(self, message: discord.Message) -> None:
+        """글로 부르는 명령어가 없으므로 멘션 · 답장을 명령어로 풀이하지 않습니다. (멘션마다 오류 로그가 남던 것)"""
 
     async def load_cogs(self) -> None:
         """cogs 폴더의 .py 파일을 모두 확장으로 로드합니다. (_로 시작하는 파일 제외)"""
