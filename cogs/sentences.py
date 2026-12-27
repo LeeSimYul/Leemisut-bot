@@ -5,7 +5,8 @@ cogs/sentences.py
 ■ 흐름
   1. /문장수어 [카테고리] → 문장 카드를 채널에 올립니다. (원문 · 분류 · 난이도 · 한 줄 가이드 · 핵심 단어)
      참여 방법 · 보상은 카드 맨 아래(푸터) 한 줄로만 안내해 카드를 짧게 유지합니다.
-     카테고리를 비우면 갈래를 먼저 고르게(균등) 뽑아, 문장 수가 많은 갈래만 나오지 않게 합니다.
+     카테고리를 비우면 3번 중 2번은 일상 회화 · VRChat 에서, 나머지는 속담 · 격언 · 명언에서 냅니다.
+     갈래는 고르게(균등) 뽑아, 문장 수가 많은 갈래만 나오지 않게 합니다.
   2. 카드 아래 버튼 · 메뉴 (누구나 누를 수 있습니다)
      [✍️ 내 수어문 작성하기]  모달 창에 수어 어순을 적어 제출 → 카드에서 열린 공개 스레드에 올라갑니다.
                                그날(KST) 첫 제출이면 포인트 · 경험치를 줍니다. (utils/rewards.py)
@@ -55,7 +56,7 @@ from database import Database, Row
 from utils.buttons import close_controls
 from utils.interactions import ERROR_MESSAGE, run_safely, send_error, send_private
 from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS, reward_text
-from utils.sentence_seed import SEED_SENTENCES
+from utils.sentence_seed import DAILY_CATEGORIES, SEED_SENTENCES
 from utils.word_index import WordIndex, WordMatch
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ COG_NAME = "문장"
 SIGN_COG_NAME = "수어"  # 단어 카드를 그려 주는 cogs/sign_language.py 의 Cog 이름
 
 CHOICE_ALL = "전체"
+DAILY_PROBABILITY = 2 / 3  # 갈래를 고르지 않으면 이만큼은 일상 회화 · VRChat 문장을 냅니다
 COOLDOWN_SECONDS = 3.0  # /문장수어 연타 방지 (유저당)
 COOLDOWN_MESSAGE = f"조교가 조금 바빠요! {COOLDOWN_SECONDS:g}초 후에 다시 시도해 주세요 ⏱️"
 SUBMIT_COOLDOWN_SECONDS = 15.0  # 같은 유저가 연달아 제출해 스레드를 도배하지 않도록
@@ -539,7 +541,9 @@ class Sentences(commands.Cog, name=COG_NAME):
             categories = sorted({s["category"] for s in self._sentences.values()})
             if not categories:
                 return None
-            category = random.choice(categories)
+            wants_daily = random.random() < DAILY_PROBABILITY
+            side = [c for c in categories if (c in DAILY_CATEGORIES) == wants_daily]
+            category = random.choice(side or categories)
         pool = [s for s in self._sentences.values() if s["category"] == category]
         if not pool:
             return None
@@ -550,16 +554,16 @@ class Sentences(commands.Cog, name=COG_NAME):
     # ── /문장수어 ────────────────────────────────────────────────
     @app_commands.command(
         name="문장수어",
-        description="속담 · 명언 · 일상/VRChat 회화 문장을 수어 어순으로 옮겨 보고 스레드에서 함께 토론해요!",
+        description="일상 · VRChat 회화부터 속담 · 명언까지, 수어 어순으로 옮겨 보고 스레드에서 함께 토론해요!",
     )
     @app_commands.describe(카테고리="보고 싶은 갈래를 골라 주세요. (비우면 전체에서 무작위)")
     @app_commands.choices(카테고리=[
         app_commands.Choice(name="🎲 전체 (랜덤)", value=CHOICE_ALL),
+        app_commands.Choice(name="☕ 일상 회화", value="일상회화"),
+        app_commands.Choice(name="🥽 VRChat 실전 수어", value="VRChat"),
         app_commands.Choice(name="🧓 한국 속담", value="속담"),
         app_commands.Choice(name="📜 격언 · 사자성어", value="격언"),
         app_commands.Choice(name="💡 명언 · 문학", value="명언"),
-        app_commands.Choice(name="☕ 일상 회화", value="일상회화"),
-        app_commands.Choice(name="🥽 VRChat 실전 수어", value="VRChat"),
     ])
     @app_commands.checks.cooldown(1, COOLDOWN_SECONDS)
     async def sentence_command(
