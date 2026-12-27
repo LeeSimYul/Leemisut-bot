@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from utils.rewards import EXP_PER_LEVEL, level_progress
 from cogs.sentences import clean_submission, format_gloss
-from utils.sentence_seed import SEED_SENTENCES, validate
+from utils.sentence_seed import ALL_SENTENCES, validate
 
 
 def test_level_progress() -> None:
@@ -23,6 +23,6 @@ def test_format_gloss_numbers_clauses() -> None:
 
 
 def test_seed_sentences_are_valid_and_unique() -> None:
-    validate(SEED_SENTENCES)  # 번호 중복 · 분류 · 난이도 · 빈 칸
-    ids = [s.id for s in SEED_SENTENCES]
+    validate(ALL_SENTENCES)  # 번호 중복 · 분류 · 난이도 · 빈 칸
+    ids = [s.id for s in ALL_SENTENCES]
     assert len(ids) == len(set(ids)) and all(i < 1000 for i in ids)  # 1000 이상은 DB 직접 입력용

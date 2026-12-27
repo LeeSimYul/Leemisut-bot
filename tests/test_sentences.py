@@ -10,7 +10,7 @@ import pytest
 from cogs import sentences as module
 from cogs.sentences import CHOICE_ALL, Sentences
 from utils.expressions import CATEGORY_META
-from utils.sentence_seed import CATEGORIES, DAILY_CATEGORIES, SEED_SENTENCES
+from utils.sentence_seed import ALL_SENTENCES, CATEGORIES, DAILY_CATEGORIES, REVIEW_PENDING, SEED_SENTENCES
 
 
 @pytest.fixture
@@ -21,11 +21,21 @@ async def cog(db) -> Sentences:
 
 
 def test_there_are_plenty_of_easy_daily_sentences() -> None:
-    daily = [s for s in SEED_SENTENCES if s.category in DAILY_CATEGORIES]
-    assert len(daily) * 5 >= len(SEED_SENTENCES) * 2 and len(daily) >= 55
+    daily = [s for s in ALL_SENTENCES if s.category in DAILY_CATEGORIES]
+    assert len(daily) * 5 >= len(ALL_SENTENCES) * 2 and len(daily) >= 55
     assert sum(s.difficulty == 1 for s in daily) * 4 >= len(daily) * 3  # 넷 중 셋은 입문
-    texts = [s.korean_text for s in SEED_SENTENCES]
+    texts = [s.korean_text for s in ALL_SENTENCES]
     assert len(texts) == len(set(texts))
+
+
+async def test_sentences_wait_until_they_are_reviewed(cog, db) -> None:
+    """강사님 · 농인 구성원이 아직 보지 않은 예시 어순은 DB 에도 카드에도 나오지 않습니다."""
+    assert REVIEW_PENDING <= {s.id for s in ALL_SENTENCES}  # 없는 번호를 적어 두지 않았는지
+    ready = {s.id for s in ALL_SENTENCES} - REVIEW_PENDING
+    assert {s.id for s in SEED_SENTENCES} == ready
+    assert ready <= {int(row["id"]) for row in await db.get_sentences()}
+    assert not REVIEW_PENDING & {int(row["id"]) for row in await db.get_sentences()}
+    assert not REVIEW_PENDING & set(cog._sentences)
 
 
 async def test_random_card_is_daily_two_times_out_of_three(cog, monkeypatch: pytest.MonkeyPatch) -> None:

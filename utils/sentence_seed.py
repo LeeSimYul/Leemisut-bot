@@ -9,6 +9,7 @@ utils/sentence_seed.py
     - 같은 번호(id)는 내용을 갱신하고, 새 번호는 추가합니다. 등록일은 처음 값이 남습니다.
     - 목록에서 지운 문장은 DB 에서 지우지 않습니다. (지우려면 DB 에서 직접 DELETE)
     - 번호는 한 번 정하면 바꾸지 마세요. 유저 제출 기록 · 이미 올라간 카드의 버튼이 번호로 문장을 찾습니다.
+    - 아직 검토하지 않은 문장은 번호를 REVIEW_PENDING 에 적어 두면 나오지 않습니다. 검토가 끝나면 그 번호를 빼 주세요.
     - 문장을 새로 넣을 때는 맨 끝 번호 + 1 을 쓰세요. DB 에 직접 넣는 문장은 1000번 이상을 권장합니다.
 
 ■ 칸 설명
@@ -43,6 +44,8 @@ from utils.hangul import josa
 CATEGORIES: tuple[str, ...] = ("일상회화", "VRChat", "속담", "격언", "명언")
 # 바로 써먹는 갈래. /문장수어 가 무작위로 고를 때 이쪽을 더 자주 냅니다. (cogs/sentences.py)
 DAILY_CATEGORIES: tuple[str, ...] = ("일상회화", "VRChat")
+# 강사님 · 농인 구성원의 검토를 기다리는 문장 번호. 봇이 DB 에 넣지 않으므로 카드에 나오지 않습니다.
+REVIEW_PENDING: frozenset[int] = frozenset(range(96, 126))
 MAX_RELATED_WORDS = 25  # 디스코드 선택 메뉴 한 개에 넣을 수 있는 최대 항목 수
 
 
@@ -139,7 +142,7 @@ def tip(*parts: str) -> str:
     return " ".join(parts)
 
 
-SEED_SENTENCES: tuple[SeedSentence, ...] = (
+ALL_SENTENCES: tuple[SeedSentence, ...] = (
     # ── 🧓 한국 속담 ────────────────────────────────────────────
     SeedSentence(
         1, "속담", "가는 말이 고와야 오는 말이 곱다",
@@ -919,4 +922,7 @@ SEED_SENTENCES: tuple[SeedSentence, ...] = (
     ),
 )
 
-validate(SEED_SENTENCES)  # 잘못 고치면 봇이 켜질 때 바로 알 수 있도록
+validate(ALL_SENTENCES)  # 잘못 고치면 봇이 켜질 때 바로 알 수 있도록
+
+# 봇이 실제로 쓰는 문장
+SEED_SENTENCES: tuple[SeedSentence, ...] = tuple(s for s in ALL_SENTENCES if s.id not in REVIEW_PENDING)
