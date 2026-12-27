@@ -208,9 +208,11 @@ Leemisut-bot/
 │   └── hangul.py          # 한글 조사 고르기 ('무엇'을 · '배'가)
 ├── sql/
 │   ├── schema_postgres.sql  # 클라우드 DB 테이블 생성 DDL (Supabase · Neon SQL 편집기용)
+│   ├── reader_role.sql        # 집 PC 도구가 쓰는 읽기 전용 DB 계정 (비밀번호는 들어 있지 않음)
 │   └── revoke_public_api.sql  # Supabase 공개 API 권한 회수 · 되돌리기 (2026-12-27 적용)
+├── ops/                   # 집 PC(Windows)에서 도는 감시 · 백업 도구 KslGuard
 ├── deploy/                # systemd 기준본: leemisut.service · leemisut-backup.service · leemisut-backup.timer
-├── tests/                 # pytest (DB · 안전장치 · 백업 · 봇 조립) - 디스코드 · 운영 DB 에 접속하지 않음
+├── tests/                 # pytest (DB · 안전장치 · 백업 · 봇 조립 · 집 PC 도구) - 디스코드 · 운영 DB 에 접속하지 않음
 ├── .github/               # CI (컴파일 · ruff · pytest · pip-audit) · Dependabot
 ├── assets/                # 프로필 이미지
 ├── data/                  # 로컬 SQLite DB (DATABASE_URL 이 없을 때) · cache/images/ 수형 사진 캐시 (자동 생성 · Git 제외)
@@ -354,6 +356,19 @@ docker rm -f restore-test
 - `.env` 에 `ALERT_WEBHOOK_URL`(관리 채널 웹훅)을 넣으면 **시작 · Cog 로드 실패 · SQLite 로 켜짐 · DB 기록 3회 연속 실패(약 15분) · 백업 실패**를 알려 줍니다.
 - `HEALTHCHECK_URL` 에 바깥 감시 서비스(예: healthchecks.io, 주기 5분 · 유예 10분)의 핑 주소를 넣으면, 봇이 **디스코드에 붙어 있고 · DB 에 기록했고 · Cog 실패가 없을 때만** 5분마다 핑을 보냅니다. VM 이 꺼지거나 봇이 멈추면 핑이 끊겨 감시 서비스가 알려 줍니다.
 - 디스코드에서 `/상태` 로 마지막 헬스비트 · DB 연결 · 사진 서버 상태를 바로 볼 수 있습니다.
+
+### 집 PC 감시 · 백업 (KslGuard)
+VM 과 따로, 운영자의 Windows PC 에서도 DB 를 지켜봅니다. VM 이 사라져도 백업이 남게 하려는 두 번째 안전망입니다.
+
+| 예약 작업 | 언제 | 하는 일 |
+|---|---|---|
+| `\KslGuard\Watch` | 5분마다 | 봇 헬스비트가 12분 넘게 없거나 DB 에 연달아 못 붙으면 알림 |
+| `\KslGuard\Backup` | 매일 04:00 | 표 8개를 SQLite 파일로 받아 원본과 해시 비교 (일간 30개 · 월간 12개 보관) |
+| `\KslGuard\RestoreDrill` | 매달 1일 05:00 | 최신 백업의 사본을 열어 읽기 · 쓰기 연습 |
+
+- DB 에는 **읽기 전용 계정**(`sql/reader_role.sql`)으로만 붙습니다. 접속 주소는 저장소가 아니라 PC 에 Windows 암호화(DPAPI)로 보관합니다.
+- 설치 · 다시 등록: `powershell -ExecutionPolicy Bypass -File ops\windows\install.ps1`
+- 예약 작업은 저장소 폴더의 코드를 그대로 실행합니다. PC 에서 `git pull` 한 뒤에는 `venv\Scripts\python.exe ops\run_job.py backup` 으로 한 번 확인해 주세요.
 
 ### 상태 확인 · 문제 해결
 
@@ -537,7 +552,7 @@ DATABASE_URL=postgresql://postgres:비밀번호@db.xxxx.supabase.co:5432/postgre
 > 🔐 이 주소에는 **DB 전체 권한을 가진 비밀번호**가 들어 있습니다. `.env` 는 절대 커밋하지 마세요.
 
 ### 3. 기존 데이터 옮기기 (`migrate_to_cloud.py`)
-로컬 `data/imisut.db` 에 쌓인 **단어 · 유저 · 퀴즈 기록 · 단어장**을 클라우드로 한 번에 복사합니다. 원본 SQLite 는 **읽기 전용으로만** 열기 때문에 그대로 남습니다.
+로컬 `data/imisut.db` 에 쌓인 **단어 · 문장 · 유저 · 퀴즈 기록 · 단어장 · 오답노트 · 문장 제출**을 클라우드로 한 번에 복사합니다. 원본 SQLite 는 **읽기 전용으로만** 열기 때문에 그대로 남습니다.
 
 ```bash
 python migrate_to_cloud.py --dry-run

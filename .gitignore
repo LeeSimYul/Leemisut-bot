@@ -241,6 +241,9 @@ data/
 
 # 봇 토큰 등 비밀 파일 (절대 커밋하지 마세요)
 TOKEN.txt
+# 이름에 '.env'가 붙은 비밀 파일 (예: 실수로 생긴 'nano .env'). .env.example 은 막지 않습니다.
+nano .env
+*.env
 
 # 3. 운영 DB 백업 덤프 · 단어 스냅샷 (유저 기록이 담겨 있어 절대 올리지 않습니다)
 backups/
