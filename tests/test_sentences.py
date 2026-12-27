@@ -39,7 +39,7 @@ async def test_random_card_is_daily_two_times_out_of_three(cog, monkeypatch: pyt
 
 async def test_random_card_survives_when_one_side_is_empty(cog) -> None:
     cog._sentences = {i: s for i, s in cog._sentences.items() if s["category"] == "속담"}
-    assert (await cog.pick(1, CHOICE_ALL))["category"] == "속담"
+    assert {(await cog.pick(1, CHOICE_ALL))["category"] for _ in range(20)} == {"속담"}
     cog._sentences = {}
     cog.reload = MagicMock(side_effect=RuntimeError)
     assert await cog.pick(1, CHOICE_ALL) is None
