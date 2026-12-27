@@ -50,7 +50,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      # 예외 1건: CVE-2026-137940 (Pillow 13.0.0 ImageMath 나눗셈 오류로 프로세스 종료)
+      #   2026-12-27 기준 수정판이 없고, 이 봇은 ImageMath 를 쓰지 않습니다.
+      #   수정판이 나오면 requirements.txt 의 Pillow 하한을 올리고 --ignore-vuln 을 지워 주세요.
       - name: pip-audit
         run: |
           python -m pip install pip-audit
-          pip-audit -r requirements.txt --strict
+          pip-audit -r requirements.txt --strict --ignore-vuln CVE-2026-137940
