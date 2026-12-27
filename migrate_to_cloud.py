@@ -94,7 +94,7 @@ TABLES: tuple[TableSpec, ...] = (
     # 문장 수어 제출 기록.
     TableSpec(
         "sentence_submissions",
-        ("id", "sentence_id", "user_id", "submission_text", "created_at"),
+        ("id", "sentence_id", "user_id", "submission_text", "created_at", "shared_guild_id"),
         id_column="id",
     ),
     # 수업 연결: 등록한 수업 · 올린 복습 글 · 회원의 답.

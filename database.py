@@ -54,8 +54,10 @@ database.py
     created_at       등록 시각 (UTC ISO 8601)
     → 봇이 켜질 때 시드 파일 내용으로 맞춥니다. (같은 번호는 갱신 · 새 번호는 추가 · 지우지는 않음)
       단어 ID 는 DB 마다 다르므로 시드에는 단어명을 적고, 켜질 때 이 DB 의 word_id 로 바꿔 넣습니다.
-■ sentence_submissions 유저가 제출한 수어문 (id, sentence_id, user_id, submission_text, created_at)
+■ sentence_submissions 유저가 제출한 수어문
+    (id, sentence_id, user_id, submission_text, created_at, shared_guild_id)
     → 몇 번이든 제출할 수 있고, 보상은 그날(KST) 첫 제출에만 나갑니다. (record_sentence_submission)
+    → shared_guild_id 는 본인이 '우리 교실 표현'에 실은 서버입니다. NULL 이면 본인만 봅니다. (기본값)
 ■ lessons          선생님이 등록한 수업 단어 (id, guild_id, channel_id, title, word_ids, lesson_date, created_at)
 ■ lesson_reviews   채널에 올린 복습 글 (id, channel_id, review_date, word_ids, message_id, created_at)
     → UNIQUE(channel_id, review_date). 글을 올리기 전에 자리를 잡아(claim) 하루에 한 번만 올라갑니다.
@@ -249,7 +251,8 @@ SQLITE_SCHEMA: tuple[str, ...] = (
         sentence_id     INTEGER NOT NULL,              -- sign_sentences.id
         user_id         INTEGER NOT NULL,              -- 디스코드 유저 ID
         submission_text TEXT    NOT NULL,              -- 유저가 적은 수어문
-        created_at      TEXT    NOT NULL               -- ISO 8601 (UTC)
+        created_at      TEXT    NOT NULL,              -- ISO 8601 (UTC)
+        shared_guild_id INTEGER                        -- '우리 교실 표현'에 실은 서버 (NULL = 본인만 봄)
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_user "
@@ -396,7 +399,8 @@ POSTGRES_SCHEMA: tuple[str, ...] = (
         sentence_id     BIGINT NOT NULL,
         user_id         BIGINT NOT NULL,
         submission_text TEXT   NOT NULL,
-        created_at      TEXT   NOT NULL
+        created_at      TEXT   NOT NULL,
+        shared_guild_id BIGINT
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_user "
@@ -1019,6 +1023,7 @@ class Database:
         await self._migrate_sqlite_legacy()
         await self._migrate_image_urls()
         await self._migrate_aliases()
+        await self._migrate_shared_expressions()
         await self._migrate_quiz_notes()
 
         if self.seed_mock and await self.count_words() == 0:
@@ -1118,8 +1123,20 @@ class Database:
         if await self._add_text_column_if_missing("sign_words", "aliases"):
             log.info("🔤 sign_words 에 aliases(다른 이름) 컬럼을 추가했습니다. (전체 동기화로 채워짐)")
 
+    async def _migrate_shared_expressions(self) -> None:
+        """
+        sentence_submissions 에 shared_guild_id(우리 교실 표현에 실은 서버) 컬럼이 없으면 추가합니다.
+        기존 제출은 모두 NULL(본인만 봄)로 남습니다. 본인이 싣기 전에는 아무에게도 보이지 않습니다.
+        """
+        if await self._add_column_if_missing("sentence_submissions", "shared_guild_id", "BIGINT"):
+            log.info("📖 sentence_submissions 에 shared_guild_id 컬럼을 추가했습니다. (기존 제출은 비공개)")
+
     async def _add_text_column_if_missing(self, table: str, column: str) -> bool:
         """TEXT NOT NULL DEFAULT '' 컬럼을 없을 때만 추가합니다. 반환: 새로 추가했는지"""
+        return await self._add_column_if_missing(table, column, "TEXT NOT NULL DEFAULT ''")
+
+    async def _add_column_if_missing(self, table: str, column: str, definition: str) -> bool:
+        """컬럼이 없을 때만 추가합니다. (SQLite · PostgreSQL 공통) 반환: 새로 추가했는지"""
         if isinstance(self.backend, SQLiteBackend):
             rows = await self.backend.fetch_all(f"PRAGMA table_info({table})")
             exists = column in {row[1] for row in rows}
@@ -1131,7 +1148,7 @@ class Database:
             )
             exists = bool(row and int(row["cnt"]))
         if not exists:
-            await self.backend.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            await self.backend.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         return not exists
 
     async def _migrate_quiz_notes(self) -> None:
@@ -2036,7 +2053,7 @@ class Database:
         *,
         points: int,
         exp: int,
-    ) -> tuple[bool, int, Row | None]:
+    ) -> tuple[bool, int, Row | None, int]:
         """
         수어문 제출을 기록하고, 오늘(KST) 첫 제출이면 보상을 지급합니다.
 
@@ -2044,7 +2061,7 @@ class Database:
           유저 행을 먼저 잠가(_lock_user_row) 같은 유저의 제출을 한 줄로 세우고,
           '내 기록보다 앞선 오늘 제출이 없을 때만' 지급하는 조건을 UPDATE 문 안에 넣습니다.
 
-        반환: (보상 지급 여부, 이 문장의 몇 번째 제출인지, 최신 유저 정보 or None)
+        반환: (보상 지급 여부, 이 문장의 몇 번째 제출인지, 최신 유저 정보 or None, 제출 번호)
         """
         start_utc, end_utc = self._kst_day_bounds(today)
         async with self.backend.transaction():
@@ -2074,7 +2091,7 @@ class Database:
                 (sentence_id, submission_id),
             )
         user = await self.get_user(user_id) if granted else None
-        return granted, int(row["cnt"]) if row else 1, user
+        return granted, int(row["cnt"]) if row else 1, user, submission_id
 
     async def has_sentence_submission_on(self, user_id: int, today: date) -> bool:
         """오늘(KST) 수어문을 한 번이라도 제출했는지. (/내정보 표시용)"""
@@ -2087,6 +2104,87 @@ class Database:
             (user_id, start_utc, end_utc),
         )
         return bool(row and int(row["cnt"]))
+
+    # ── 우리 교실 표현 (/우리표현) ─────────────────────────────────
+    # 본인이 실은 수어문만, 실은 서버에서만 보입니다. 누가 적었는지는 조회 결과에 넣지 않습니다.
+    async def share_submission(self, user_id: int, submission_id: int, guild_id: int) -> Row | None:
+        """내 수어문을 이 서버의 모음에 싣습니다. 반환: 실은 글과 원문 (내 글이 아니면 None)"""
+        async with self.backend.transaction():
+            updated = await self.backend.execute(
+                "UPDATE sentence_submissions SET shared_guild_id = ? WHERE id = ? AND user_id = ?",
+                (guild_id, submission_id, user_id),
+            )
+            if not updated:
+                return None
+            return await self.backend.fetch_one(
+                """
+                SELECT x.id, x.sentence_id, x.submission_text, s.korean_text
+                FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
+                WHERE x.id = ?
+                """,
+                (submission_id,),
+            )
+
+    async def unshare_submission(self, user_id: int, submission_id: int) -> bool:
+        """내 수어문을 모음에서 내립니다. 제출 기록은 그대로 남습니다. 반환: 실려 있던 글을 내렸는지"""
+        return await self.backend.execute(
+            "UPDATE sentence_submissions SET shared_guild_id = NULL "
+            "WHERE id = ? AND user_id = ? AND shared_guild_id IS NOT NULL",
+            (submission_id, user_id),
+        ) > 0
+
+    async def take_down_shared(self, submission_id: int, guild_id: int) -> int:
+        """
+        관리자가 이 서버의 모음에서 글을 내립니다. 같은 문장에 똑같이 적은 글은 화면에 하나로 보이므로 함께 내립니다.
+        반환: 내린 글 수 (다른 서버의 글이면 0)
+        """
+        return await self.backend.execute(
+            """
+            UPDATE sentence_submissions SET shared_guild_id = NULL
+            WHERE shared_guild_id = ? AND EXISTS (
+                SELECT 1 FROM sentence_submissions AS picked
+                WHERE picked.id = ? AND picked.shared_guild_id = ?
+                  AND picked.sentence_id = sentence_submissions.sentence_id
+                  AND picked.submission_text = sentence_submissions.submission_text
+            )
+            """,
+            (guild_id, submission_id, guild_id),
+        )
+
+    async def get_shared_sentences(self, guild_id: int) -> list[Row]:
+        """이 서버의 모음에 표현이 실린 문장 (id, category, cnt=서로 다른 표현 수). 최근에 적은 글이 있는 문장부터."""
+        return await self.backend.fetch_all(
+            """
+            SELECT s.id, s.category, COUNT(DISTINCT x.submission_text) AS cnt
+            FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
+            WHERE x.shared_guild_id = ?
+            GROUP BY s.id, s.category
+            ORDER BY MAX(x.id) DESC
+            """,
+            (guild_id,),
+        )
+
+    async def get_shared_texts(self, guild_id: int, sentence_id: int) -> list[Row]:
+        """한 문장에 실린 표현 (id, submission_text). 새로 적은 것부터이고, 똑같은 글은 한 번만 나옵니다."""
+        return await self.backend.fetch_all(
+            """
+            SELECT MIN(id) AS id, submission_text FROM sentence_submissions
+            WHERE shared_guild_id = ? AND sentence_id = ?
+            GROUP BY submission_text ORDER BY MIN(id) DESC
+            """,
+            (guild_id, sentence_id),
+        )
+
+    async def get_my_submissions(self, user_id: int, limit: int = 25) -> list[Row]:
+        """내가 제출한 수어문. 최근 것부터 (id, submission_text, shared_guild_id, korean_text)"""
+        return await self.backend.fetch_all(
+            """
+            SELECT x.id, x.submission_text, x.shared_guild_id, s.korean_text
+            FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
+            WHERE x.user_id = ? ORDER BY x.id DESC LIMIT ?
+            """,
+            (user_id, limit),
+        )
 
     # ── 수업 연결 (/수업등록 · 채널 복습 글) ───────────────────────
     async def add_lesson(

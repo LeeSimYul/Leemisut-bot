@@ -98,7 +98,8 @@ CREATE TABLE IF NOT EXISTS sentence_submissions (
     sentence_id     BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
     submission_text TEXT   NOT NULL,
-    created_at      TEXT   NOT NULL
+    created_at      TEXT   NOT NULL,
+    shared_guild_id BIGINT                 -- '우리 교실 표현'에 실은 서버 ID (NULL = 본인만 봄)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sentence_submissions_user ON sentence_submissions(user_id, created_at);

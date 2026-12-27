@@ -670,7 +670,7 @@ class Sentences(commands.Cog, name=COG_NAME):
             return
 
         await interaction.response.defer(ephemeral=True, thinking=True)
-        rewarded, ordinal, user = await self.db.record_sentence_submission(
+        rewarded, ordinal, user, submission_id = await self.db.record_sentence_submission(
             user_id, int(sentence["id"]), text, today_kst(),
             points=SENTENCE_POINTS, exp=SENTENCE_EXP,
         )

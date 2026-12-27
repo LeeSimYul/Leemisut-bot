@@ -101,7 +101,7 @@ async def _write_checks(db: Database, today: date, first_word: Any, sentences: A
             "SELECT count(*) FROM quiz_logs WHERE user_id = ?", (DRILL_USER_ID,))
         checks["quiz_log"] = logged is not None and logged[0] == 1
     if sentences:
-        rewarded, _, _ = await db.record_sentence_submission(
+        rewarded, *_ = await db.record_sentence_submission(
             DRILL_USER_ID, sentences[0]["id"], "복원 연습", today, points=1, exp=1)
         checks["sentence_submission"] = rewarded
     return checks
