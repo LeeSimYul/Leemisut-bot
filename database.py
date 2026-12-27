@@ -107,7 +107,7 @@ DATABASE_URL_ENV = "DATABASE_URL"
 
 # 커넥션 풀 크기. 디스코드 봇은 동시 처리량이 크지 않아 작게 잡아도 넉넉하고,
 # 무료 플랜의 커넥션 수 제한(Supabase · Neon 모두 빡빡합니다)에도 안전합니다.
-POOL_INIT_SIZE = 1  # 켤 때 미리 여는 수 (DB 에 붙는지 바로 확인). 쉬면 0개까지 정리합니다
+POOL_MIN_SIZE = 1  # 켤 때 미리 여는 수 (DB 에 붙는지 바로 확인). 쉬면 0개까지 정리합니다
 POOL_MAX_SIZE = 5
 POOL_COMMAND_TIMEOUT = 30.0  # 초 - 한 질의가 이보다 오래 걸리면 끊습니다
 # 초 - 새 커넥션을 맺거나 풀에서 커넥션을 빌릴 때 기다리는 최대 시간.
@@ -606,11 +606,11 @@ class PostgresBackend(Backend):
         self,
         dsn: str,
         *,
-        init_size: int = POOL_INIT_SIZE,
+        min_size: int = POOL_MIN_SIZE,
         max_size: int = POOL_MAX_SIZE,
     ) -> None:
         self.dsn, self.uses_pooler = normalize_postgres_dsn(dsn)
-        self.init_size = init_size
+        self.min_size = min_size
         self.max_size = max_size
         self._pool: Any = None
         # 트랜잭션 동안 한 커넥션을 붙잡아 둡니다. (풀에서 매번 다른 커넥션을 받으면
@@ -647,9 +647,9 @@ class PostgresBackend(Backend):
         # asyncpg 0.32 부터 min_size 는 '쉬어도 계속 붙잡아 둘 수' 입니다. (전에는 '켤 때 여는 수')
         # 붙잡아 둔 커넥션은 POOL_IDLE_LIFETIME 이 지나도 정리되지 않으므로 0 으로 두고 init_size 로 엽니다.
         if "init_size" in inspect.signature(asyncpg.create_pool).parameters:
-            sizes = {"init_size": self.init_size, "min_size": 0}
+            sizes = {"init_size": self.min_size, "min_size": 0}
         else:
-            sizes = {"min_size": self.init_size}
+            sizes = {"min_size": self.min_size}
 
         last_error: Exception | None = None
         for attempt in range(1, CONNECT_RETRIES + 1):

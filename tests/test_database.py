@@ -173,5 +173,6 @@ async def test_pool_opens_one_connection_but_keeps_none_idle(monkeypatch, new_as
         seen.update(min_size=min_size)
 
     monkeypatch.setattr(asyncpg, "create_pool", create_pool_new if new_asyncpg else create_pool_old)
-    await PostgresBackend("postgresql://u:p@localhost/db").connect()
+    # PC 감시 도구(ops/)가 min_size · max_size 라는 이름으로 부릅니다. 이름을 바꾸면 감시와 백업이 멈춥니다.
+    await PostgresBackend("postgresql://u:p@localhost/db", min_size=1, max_size=1).connect()
     assert seen == ({"min_size": 0, "init_size": 1} if new_asyncpg else {"min_size": 1})
