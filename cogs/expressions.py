@@ -68,14 +68,18 @@ def build_page_embed(sentence: Row, texts: list[Row]) -> discord.Embed:
 
 
 def can_take_down(interaction: discord.Interaction) -> bool:
-    return interaction.permissions.manage_messages
+    """
+    서버 권한으로 봅니다. 모음은 서버 전체의 것이라, 한 채널에서만 '메시지 관리'를 받은 사람은 내릴 수 없습니다.
+    (interaction.permissions 는 명령을 쓴 채널의 권한입니다)
+    """
+    return interaction.user.guild_permissions.manage_messages  # type: ignore[union-attr]  # guild_only
 
 
 def _button(
-    label: str, emoji: str, action: Callable[[discord.Interaction], Awaitable[Any]],
-    *, style: discord.ButtonStyle = discord.ButtonStyle.secondary,
+    label: str, emoji: str | None, action: Callable[[discord.Interaction], Awaitable[Any]],
+    *, style: discord.ButtonStyle = discord.ButtonStyle.secondary, row: int = 2,
 ) -> discord.ui.Button:
-    button: discord.ui.Button = discord.ui.Button(label=label, emoji=emoji, style=style, row=2)
+    button: discord.ui.Button = discord.ui.Button(label=label, emoji=emoji, style=style, row=row)
 
     async def callback(interaction: discord.Interaction) -> None:
         await run_safely(interaction, label, action(interaction))
@@ -154,11 +158,16 @@ class ExpressionsView(SignPaginatorView):
             self.add_item(self.take_down_button)
 
     async def reload(self) -> None:
-        """싣거나 내린 뒤, 열려 있는 목록을 다시 읽어 맞춥니다. (이미 닫힌 목록은 그대로 둡니다)"""
+        """싣거나 내린 뒤, 보던 문장 그대로 목록을 다시 읽어 맞춥니다. (이미 닫힌 목록은 그대로 둡니다)"""
         async with self._lock:
             if self.is_finished() or self._last_interaction is None:
                 return
+            shown = self.slots[self.page] if self.slots else None
             self._set_sentences(await self.db.get_shared_sentences(self.guild_id))
+            if shown is not None:  # 싣거나 내리면 문장 순서가 바뀌므로, 보던 문장을 다시 찾아갑니다
+                pages = [i for i, (row, _) in enumerate(self.slots) if row["id"] == shown[0]["id"]]
+                if pages:
+                    self.page = pages[min(shown[1] // PER_PAGE, len(pages) - 1)]
             with contextlib.suppress(discord.HTTPException):  # 목록을 이미 닫은 경우 등
                 await self._redraw(self._last_interaction)
 
@@ -181,11 +190,12 @@ class ExpressionsView(SignPaginatorView):
     async def _open_manage(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
         self._last_interaction = interaction
-        rows = await self.db.get_my_submissions(interaction.user.id, MANAGE_LIMIT)
-        if not rows:
-            await interaction.followup.send(embed=build_manage_embed([], None, self.guild_id), ephemeral=True)
+        view = ManageView(self, interaction.user.id)
+        await view.load()
+        if not view.rows:
+            view.stop()
+            await interaction.followup.send(embed=view.embed(), ephemeral=True)
             return
-        view = ManageView(self, rows)
         view.message = await interaction.followup.send(embed=view.embed(), view=view, ephemeral=True, wait=True)
 
     async def _open_take_down(self, interaction: discord.Interaction) -> None:
@@ -194,7 +204,13 @@ class ExpressionsView(SignPaginatorView):
         if not can_take_down(interaction):
             await interaction.followup.send(NO_PERMISSION_MESSAGE, ephemeral=True)
             return
-        view = TakeDownView(self, self.texts)
+        async with self._lock:  # 쪽을 읽는 중이면 다 읽은 뒤에
+            texts = list(self.texts)
+            sentence_id = int(self.slots[self.page][0]["id"]) if texts else 0
+        if not texts:  # 디스코드는 빈 메뉴를 받지 않습니다
+            await interaction.followup.send("지금 보는 쪽에는 내릴 표현이 없어요. 목록을 다시 열어 주세요.", ephemeral=True)
+            return
+        view = TakeDownView(self, sentence_id, texts)
         view.message = await interaction.followup.send(
             "🧹 모음에서 내릴 표현을 골라 주세요. 고르면 바로 내려가요.\n"
             "글쓴이의 제출 기록은 지워지지 않고, 누가 적었는지는 보여 드리지 않아요.",
@@ -213,7 +229,7 @@ def build_manage_embed(rows: list[Row], picked: Row | None, guild_id: int) -> di
             "내가 제출한 수어문을 골라 우리 교실 표현에 싣거나 내릴 수 있어요.\n"
             "실은 글은 이름 없이, 실은 서버의 멤버에게만 보여요."
         )
-        embed.set_footer(text=f"실은 글부터 최근 {MANAGE_LIMIT}개까지 보여요")
+        embed.set_footer(text="실은 글이 먼저, 그다음 최근에 적은 글이 보여요")
         return embed
     shared = picked["shared_guild_id"]
     if shared is None:
@@ -229,13 +245,30 @@ def build_manage_embed(rows: list[Row], picked: Row | None, guild_id: int) -> di
 class ManageView(TimedView):
     """내가 제출한 글 메뉴 + 고른 글을 싣거나 내리는 버튼."""
 
-    def __init__(self, parent: ExpressionsView, rows: list[Row]) -> None:
+    def __init__(self, parent: ExpressionsView, user_id: int) -> None:
         super().__init__(timeout=PAGINATOR_TIMEOUT)
         self.parent = parent
-        self.rows = rows
+        self.user_id = user_id
+        self.rows: list[Row] = []
         self.picked: Row | None = None
+        self.page = 0
+        self.has_next = False
+        self.prev_button = _button("◀ 이전", None, lambda i: self._turn(i, -1), row=1)
+        self.next_button = _button("▶ 다음", None, lambda i: self._turn(i, +1), row=1)
         self.select: discord.ui.Select = discord.ui.Select(placeholder="내 수어문 고르기")
         self.select.callback = self._on_select  # type: ignore[method-assign]
+
+    async def load(self) -> None:
+        """지금 쪽의 글을 읽습니다. 그사이 글이 줄어 빈 쪽이 됐으면 앞쪽으로 갑니다."""
+        while True:
+            rows = await self.parent.db.get_my_submissions(
+                self.user_id, MANAGE_LIMIT + 1, self.page * MANAGE_LIMIT  # 하나 더 읽어 다음 쪽이 있는지 봅니다
+            )
+            if rows or self.page == 0:
+                break
+            self.page -= 1
+        self.rows, self.has_next = rows[:MANAGE_LIMIT], len(rows) > MANAGE_LIMIT
+        self.picked = None
         self._layout()
 
     def embed(self) -> discord.Embed:
@@ -255,10 +288,14 @@ class ManageView(TimedView):
         ]
         if self.rows:
             self.add_item(self.select)
+        if self.page or self.has_next:
+            self.prev_button.disabled, self.next_button.disabled = not self.page, not self.has_next
+            self.add_item(self.prev_button)
+            self.add_item(self.next_button)
         if self.picked is not None:
             self.add_item(ShareButton(
                 self.parent.db, int(self.picked["id"]), share=self.picked["shared_guild_id"] is None,
-                on_done=self._refresh,
+                on_done=self._refresh, row=2,
             ))
 
     async def _on_select(self, interaction: discord.Interaction) -> None:
@@ -267,13 +304,19 @@ class ManageView(TimedView):
         self.last_interaction = interaction
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
-    async def _refresh(self, interaction: discord.Interaction) -> None:
-        """싣거나 내린 뒤: 메뉴를 다시 읽고, 뒤에 열려 있는 목록도 맞춥니다."""
-        self.rows = await self.parent.db.get_my_submissions(interaction.user.id, MANAGE_LIMIT)
-        self.picked = None
-        self._layout()
+    async def _show(self, interaction: discord.Interaction) -> None:
+        await self.load()
         self.last_interaction = interaction
         await interaction.edit_original_response(embed=self.embed(), view=self)
+
+    async def _turn(self, interaction: discord.Interaction, step: int) -> None:
+        await interaction.response.defer()
+        self.page = max(0, self.page + step)
+        await self._show(interaction)
+
+    async def _refresh(self, interaction: discord.Interaction) -> None:
+        """싣거나 내린 뒤: 메뉴를 다시 읽고, 뒤에 열려 있는 목록도 맞춥니다."""
+        await self._show(interaction)
         await self.parent.reload()
 
 
@@ -281,9 +324,11 @@ class ManageView(TimedView):
 class TakeDownView(TimedView):
     """지금 쪽의 표현 가운데 하나를 골라 모음에서 내립니다."""
 
-    def __init__(self, parent: ExpressionsView, texts: list[Row]) -> None:
+    def __init__(self, parent: ExpressionsView, sentence_id: int, texts: list[Row]) -> None:
         super().__init__(timeout=PAGINATOR_TIMEOUT)
         self.parent = parent
+        self.sentence_id = sentence_id
+        self.texts = {str(row["id"]): row["submission_text"] for row in texts}
         self.select: discord.ui.Select = discord.ui.Select(
             placeholder="내릴 표현 고르기",
             options=[
@@ -303,12 +348,14 @@ class TakeDownView(TimedView):
         if not can_take_down(interaction):
             await interaction.followup.send(NO_PERMISSION_MESSAGE, ephemeral=True)
             return
-        submission_id = int(self.select.values[0])
-        removed = await self.parent.db.take_down_shared(submission_id, self.parent.guild_id)
+        submission_id = self.select.values[0]
+        removed = await self.parent.db.take_down_shared(
+            self.parent.guild_id, self.sentence_id, self.texts[submission_id]
+        )
         if removed:
             # 글 내용은 로그에 남기지 않습니다. 필요하면 제출 번호로 DB 에서 찾습니다.
             log.warning(
-                "🧹 우리 교실 표현 내리기: 제출 #%d (같은 글 %d건) · 서버 %d · 관리자 %d",
+                "🧹 우리 교실 표현 내리기: 제출 #%s (같은 글 %d건) · 서버 %d · 관리자 %d",
                 submission_id, removed, self.parent.guild_id, interaction.user.id,
             )
         self.stop()

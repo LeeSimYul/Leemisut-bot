@@ -57,7 +57,7 @@ database.py
 ■ sentence_submissions 유저가 제출한 수어문
     (id, sentence_id, user_id, submission_text, created_at, shared_guild_id)
     → 몇 번이든 제출할 수 있고, 보상은 그날(KST) 첫 제출에만 나갑니다. (record_sentence_submission)
-    → shared_guild_id 는 본인이 '우리 교실 표현'에 실은 서버입니다. NULL 이면 본인만 봅니다. (기본값)
+    → shared_guild_id 는 본인이 '우리 교실 표현'에 실은 서버입니다. NULL 이면 싣지 않은 글입니다. (기본값)
 ■ lessons          선생님이 등록한 수업 단어 (id, guild_id, channel_id, title, word_ids, lesson_date, created_at)
 ■ lesson_reviews   채널에 올린 복습 글 (id, channel_id, review_date, word_ids, message_id, created_at)
     → UNIQUE(channel_id, review_date). 글을 올리기 전에 자리를 잡아(claim) 하루에 한 번만 올라갑니다.
@@ -252,7 +252,7 @@ SQLITE_SCHEMA: tuple[str, ...] = (
         user_id         INTEGER NOT NULL,              -- 디스코드 유저 ID
         submission_text TEXT    NOT NULL,              -- 유저가 적은 수어문
         created_at      TEXT    NOT NULL,              -- ISO 8601 (UTC)
-        shared_guild_id INTEGER                        -- '우리 교실 표현'에 실은 서버 (NULL = 본인만 봄)
+        shared_guild_id INTEGER                        -- '우리 교실 표현'에 실은 서버 (NULL = 싣지 않음)
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_sentence_submissions_user "
@@ -1126,10 +1126,10 @@ class Database:
     async def _migrate_shared_expressions(self) -> None:
         """
         sentence_submissions 에 shared_guild_id(우리 교실 표현에 실은 서버) 컬럼이 없으면 추가합니다.
-        기존 제출은 모두 NULL(본인만 봄)로 남습니다. 본인이 싣기 전에는 아무에게도 보이지 않습니다.
+        기존 제출은 모두 NULL(싣지 않음)로 남습니다. 본인이 싣기 전에는 모음에 보이지 않습니다.
         """
         if await self._add_column_if_missing("sentence_submissions", "shared_guild_id", "BIGINT"):
-            log.info("📖 sentence_submissions 에 shared_guild_id 컬럼을 추가했습니다. (기존 제출은 비공개)")
+            log.info("📖 sentence_submissions 에 shared_guild_id 컬럼을 추가했습니다. (기존 제출은 싣지 않은 상태)")
 
     async def _add_text_column_if_missing(self, table: str, column: str) -> bool:
         """TEXT NOT NULL DEFAULT '' 컬럼을 없을 때만 추가합니다. 반환: 새로 추가했는지"""
@@ -2115,29 +2115,33 @@ class Database:
         ) > 0
 
     async def unshare_submission(self, user_id: int, submission_id: int) -> bool:
-        """내 수어문을 모음에서 내립니다. 제출 기록은 그대로 남습니다. 반환: 실려 있던 글을 내렸는지"""
-        return await self.backend.execute(
-            "UPDATE sentence_submissions SET shared_guild_id = NULL "
-            "WHERE id = ? AND user_id = ? AND shared_guild_id IS NOT NULL",
-            (submission_id, user_id),
-        ) > 0
-
-    async def take_down_shared(self, submission_id: int, guild_id: int) -> int:
         """
-        관리자가 이 서버의 모음에서 글을 내립니다. 같은 문장에 똑같이 적은 글은 화면에 하나로 보이므로 함께 내립니다.
-        반환: 내린 글 수 (다른 서버의 글이면 0)
+        내 수어문을 모음에서 내립니다. 제출 기록은 그대로 남습니다. 반환: 실려 있던 글을 내렸는지
+        같은 문장에 똑같이 적어 함께 실은 내 글도 같이 내립니다. (화면에 하나로 보이므로, 남기면 내려가지 않은 것처럼 보입니다)
         """
         return await self.backend.execute(
             """
             UPDATE sentence_submissions SET shared_guild_id = NULL
-            WHERE shared_guild_id = ? AND EXISTS (
+            WHERE user_id = ? AND EXISTS (
                 SELECT 1 FROM sentence_submissions AS picked
-                WHERE picked.id = ? AND picked.shared_guild_id = ?
+                WHERE picked.id = ? AND picked.user_id = sentence_submissions.user_id
+                  AND picked.shared_guild_id = sentence_submissions.shared_guild_id
                   AND picked.sentence_id = sentence_submissions.sentence_id
                   AND picked.submission_text = sentence_submissions.submission_text
             )
             """,
-            (guild_id, submission_id, guild_id),
+            (user_id, submission_id),
+        ) > 0
+
+    async def take_down_shared(self, guild_id: int, sentence_id: int, text: str) -> int:
+        """
+        관리자가 이 서버의 모음에서 표현을 내립니다. 똑같은 글은 화면에 하나로 보이므로 누가 적었든 함께 내립니다.
+        반환: 내린 글 수 (이미 모두 내려갔으면 0)
+        """
+        return await self.backend.execute(
+            "UPDATE sentence_submissions SET shared_guild_id = NULL "
+            "WHERE shared_guild_id = ? AND sentence_id = ? AND submission_text = ?::text",
+            (guild_id, sentence_id, text),
         )
 
     async def get_shared_sentences(self, guild_id: int) -> list[Row]:
@@ -2164,7 +2168,7 @@ class Database:
             (guild_id, sentence_id),
         )
 
-    async def get_my_submissions(self, user_id: int, limit: int = 25) -> list[Row]:
+    async def get_my_submissions(self, user_id: int, limit: int = 25, offset: int = 0) -> list[Row]:
         """
         내가 제출한 수어문 (id, submission_text, shared_guild_id, korean_text).
         실은 글부터, 그다음 최근 글부터 나옵니다. (오래전에 실은 글도 찾아서 내릴 수 있게)
@@ -2173,9 +2177,9 @@ class Database:
             """
             SELECT x.id, x.submission_text, x.shared_guild_id, s.korean_text
             FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
-            WHERE x.user_id = ? ORDER BY (x.shared_guild_id IS NULL), x.id DESC LIMIT ?
+            WHERE x.user_id = ? ORDER BY (x.shared_guild_id IS NULL), x.id DESC LIMIT ? OFFSET ?
             """,
-            (user_id, limit),
+            (user_id, limit, offset),
         )
 
     # ── 수업 연결 (/수업등록 · 채널 복습 글) ───────────────────────

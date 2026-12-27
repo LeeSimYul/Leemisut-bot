@@ -57,6 +57,7 @@ from database import Database, Row
 from utils.buttons import TimedView
 from utils.expressions import (
     SHARE_NOTICE,
+    THREAD_NAME_NOTICE,
     ShareButton,
     category_meta,
     expression_line,
@@ -703,7 +704,7 @@ class Sentences(commands.Cog, name=COG_NAME):
         else:
             lines.append("✅ **수어문을 등록했어요!** 오늘 참여 보상은 이미 받았어요. 내일 또 도전해 주세요.")
         if not post:
-            lines.append("🔒 채널에 올리지 않았어요. 이 수어문은 나만 볼 수 있어요.")
+            lines.append("🔒 채널에 올리지 않았어요. 모음에 싣기 전에는 나만 볼 수 있어요.")
         elif posted is not None:
             lines.append(f"💬 [토론 스레드에서 보기]({posted.jump_url}) · 다른 분들의 수어문에도 의견을 남겨 보세요!")
         else:
@@ -715,7 +716,7 @@ class Sentences(commands.Cog, name=COG_NAME):
         share = None
         if interaction.guild_id is not None:
             share = ShareButton(self.db, submission_id)
-            lines.append(SHARE_NOTICE)
+            lines.append(SHARE_NOTICE + (THREAD_NAME_NOTICE if posted is not None else ""))
         view = SubmissionView(self, matches, words, share) if matches or share else None
         lines.append("👇 내 수어문과 참고 예시를 나란히 살펴보세요. 정답이 아니라 여러 표현 중 하나예요!")
         message = await interaction.followup.send(

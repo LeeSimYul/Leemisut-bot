@@ -64,12 +64,25 @@ async def test_list_is_newest_first_and_same_text_is_shown_once(sdb) -> None:
 async def test_manager_takes_down_every_copy_but_only_in_their_server(sdb) -> None:
     first, second, far = [await submit(sdb, "나쁜 말", user_id=user) for user in (ME, OTHER, ME)]
     kept = await submit(sdb, "좋은 말")
+    elsewhere = await submit(sdb, "나쁜 말", sentence_id=2)
+    await sdb.share_submission(ME, elsewhere, CLASS)
     for user, item, guild in ((ME, first, CLASS), (OTHER, second, CLASS), (ME, far, ELSEWHERE), (ME, kept, CLASS)):
         await sdb.share_submission(user, item, guild)
-    assert await sdb.take_down_shared(far, CLASS) == 0  # 다른 서버의 글은 내리지 못합니다
-    assert await sdb.take_down_shared(first, CLASS) == 2
+    await sdb.unshare_submission(ME, first)  # 고르는 사이 한 사람이 스스로 내려도 남은 글은 내려가야 합니다
+    assert await sdb.take_down_shared(CLASS, 1, "나쁜 말") == 1
+    assert await sdb.take_down_shared(CLASS, 1, "나쁜 말") == 0
     assert await texts(sdb) == ["좋은 말"] and await texts(sdb, ELSEWHERE) == ["나쁜 말"]
-    assert len(await sdb.get_my_submissions(ME)) == 3  # 기록 자체는 남습니다
+    assert await texts(sdb, CLASS, 2) == ["나쁜 말"]  # 다른 문장의 글은 그대로
+    assert len(await sdb.get_my_submissions(ME)) == 4  # 기록 자체는 남습니다
+
+
+async def test_withdrawing_also_withdraws_my_identical_copies(sdb) -> None:
+    """같은 글은 모음에 하나로 보이므로, 하나만 내리면 '내렸어요' 라고 해 놓고 계속 보입니다."""
+    first, second, far = [await submit(sdb, "나 배고프다") for _ in range(3)]
+    for item, guild in ((first, CLASS), (second, CLASS), (far, ELSEWHERE)):
+        await sdb.share_submission(ME, item, guild)
+    assert await sdb.unshare_submission(ME, second) is True
+    assert await texts(sdb) == [] and await texts(sdb, ELSEWHERE) == ["나 배고프다"]
 
 
 async def test_my_submissions_show_what_is_shared(sdb) -> None:
@@ -80,6 +93,10 @@ async def test_my_submissions_show_what_is_shared(sdb) -> None:
     assert [r["submission_text"] for r in rows] == [f"글{n}" for n in range(29, 4, -1)]
     assert rows[0]["shared_guild_id"] == CLASS and rows[1]["shared_guild_id"] is None
     assert rows[0]["korean_text"] == "배고파요"
+
+    assert [r["submission_text"] for r in await sdb.get_my_submissions(ME, limit=25, offset=25)] == [
+        f"글{n}" for n in range(4, -1, -1)
+    ]
 
     await sdb.share_submission(ME, items[0], CLASS)  # 오래된 글이라도 실은 글은 목록에 있어야 내릴 수 있습니다
     assert [r["id"] for r in await sdb.get_my_submissions(ME, limit=3)] == [items[-1], items[0], items[-2]]

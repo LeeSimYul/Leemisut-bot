@@ -7,24 +7,30 @@ utils/expressions.py
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import discord
 
 from database import Database
+from utils.buttons import TimedView
 from utils.interactions import run_safely
+
+log = logging.getLogger(__name__)
 
 SHARE_LABEL = "우리 교실 표현에 싣기"
 WITHDRAW_LABEL = "모음에서 내리기"
 SHARE_NOTICE = (
     f"📖 **[{SHARE_LABEL}]** 를 누르면 이 수어문이 **이름 없이** `/우리표현` 에 실려 이 서버 멤버가 볼 수 있어요."
 )
+THREAD_NAME_NOTICE = " (토론 스레드에는 이름이 그대로 보여요)"
 SHARED_MESSAGE = (
     "📖 우리 교실 표현에 실었어요! `/우리표현` 에서 볼 수 있고, "
     "그곳의 **[내 표현 관리]** 에서 언제든 내릴 수 있어요."
 )
 WITHDRAWN_MESSAGE = "🔒 모음에서 내렸어요. 제출 기록은 그대로 남아 있어요."
+ALREADY_WITHDRAWN_MESSAGE = "이미 내려가 있는 글이에요."
 GONE_MESSAGE = "이 수어문을 찾지 못했어요. 이미 지운 글일 수 있어요."
 
 # 갈래별 이모지 · 보여 줄 이름 · 색 (DB 값은 utils/sentence_seed.py 의 CATEGORIES)
@@ -74,11 +80,13 @@ class ShareButton(discord.ui.Button[Any]):
         *,
         share: bool = True,
         on_done: Callable[[discord.Interaction], Awaitable[None]] | None = None,
+        row: int | None = None,
     ) -> None:
         super().__init__(
             label=SHARE_LABEL if share else WITHDRAW_LABEL,
             emoji="📖" if share else "🔒",
             style=discord.ButtonStyle.primary if share else discord.ButtonStyle.secondary,
+            row=row,
         )
         self.db = db
         self.submission_id = submission_id
@@ -92,17 +100,23 @@ class ShareButton(discord.ui.Button[Any]):
         await interaction.response.defer()
         user_id, guild_id = interaction.user.id, interaction.guild_id
         if not self.share:
-            await self.db.unshare_submission(user_id, self.submission_id)
-            message = WITHDRAWN_MESSAGE
+            withdrawn = await self.db.unshare_submission(user_id, self.submission_id)
+            message = WITHDRAWN_MESSAGE if withdrawn else ALREADY_WITHDRAWN_MESSAGE
         elif guild_id is not None and await self.db.share_submission(user_id, self.submission_id, guild_id):
             message = SHARED_MESSAGE
             self.label = "우리 교실 표현에 실었어요"
         else:
             message = GONE_MESSAGE
 
-        if self.on_done is not None:
-            await self.on_done(interaction)
-        else:
-            self.disabled = True
-            await interaction.edit_original_response(view=self.view)
         await interaction.followup.send(message, ephemeral=True)
+        try:
+            if self.on_done is not None:
+                await self.on_done(interaction)
+            else:
+                self.disabled = True
+                if isinstance(self.view, TimedView):
+                    self.view.last_interaction = interaction
+                await interaction.edit_original_response(view=self.view)
+        except Exception:
+            # 싣기 · 내리기는 이미 끝났습니다. 오류로 알리면 다시 누르게 되므로 로그만 남깁니다.
+            log.exception("싣거나 내린 뒤 화면을 고치지 못했습니다.")
