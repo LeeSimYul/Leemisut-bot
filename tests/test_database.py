@@ -155,3 +155,23 @@ async def test_close_twice_is_safe(db) -> None:
     await db.close()
     await db.close()  # 종료 신호 + async with 로 겹쳐 불려도 오류가 없어야 합니다
     assert "연결" in db.pool_status() or db.pool_status()
+
+
+@pytest.mark.parametrize("new_asyncpg", [True, False], ids=["0.32+", "0.31"])
+async def test_pool_opens_one_connection_but_keeps_none_idle(monkeypatch, new_asyncpg: bool) -> None:
+    """시작할 때 연결을 확인하되, 쉬는 커넥션은 붙잡아 두지 않습니다. (asyncpg 0.32 에서 min_size 의 뜻이 바뀜)"""
+    import asyncpg
+
+    from database import PostgresBackend
+
+    seen: dict = {}
+
+    async def create_pool_new(dsn, *, min_size=10, init_size=None, **kwargs):
+        seen.update(min_size=min_size, init_size=init_size)
+
+    async def create_pool_old(dsn, *, min_size=10, **kwargs):
+        seen.update(min_size=min_size)
+
+    monkeypatch.setattr(asyncpg, "create_pool", create_pool_new if new_asyncpg else create_pool_old)
+    await PostgresBackend("postgresql://u:p@localhost/db").connect()
+    assert seen == ({"min_size": 0, "init_size": 1} if new_asyncpg else {"min_size": 1})
