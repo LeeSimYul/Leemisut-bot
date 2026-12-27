@@ -8,7 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from cogs import sentences as module
-from cogs.sentences import CATEGORY_META, CHOICE_ALL, Sentences
+from cogs.sentences import CHOICE_ALL, Sentences
+from utils.expressions import CATEGORY_META
 from utils.sentence_seed import CATEGORIES, DAILY_CATEGORIES, SEED_SENTENCES
 
 

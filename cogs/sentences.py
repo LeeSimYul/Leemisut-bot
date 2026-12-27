@@ -12,7 +12,9 @@ cogs/sentences.py
                                그날(KST) 첫 제출이면 포인트 · 경험치를 줍니다. (utils/rewards.py)
                                제출한 사람에게는 참고 예시를 나란히 보여 주고, 수어문에서 찾은 사전 단어를
                                '🔎 내가 쓴 단어 수어 그림 보기' 메뉴로 열어 볼 수 있게 합니다. (utils/word_index.py)
+                               [📖 우리 교실 표현에 싣기] 를 누른 글만 /우리표현 에 실립니다. (cogs/expressions.py)
      [💡 참고용 예시 어순 보기]  참고 예시 수어문(글로스)과 표현 팁을 누른 사람에게만 보여 줍니다.
+                               이 문장의 우리 교실 표현이 있으면 몇 개를 함께 보여 줍니다.
      [📚 관련 단어 수어 그림 보기]  (선택 메뉴) 고른 단어의 수어 그림 · 설명 카드를 누른 사람에게만 보여 줍니다.
                                단어 카드는 cogs/sign_language.py 의 send_word_card 로 그립니다.
   3. 다른 학생들도 스레드에 자유롭게 댓글을 달며 토론합니다. 스레드 첫 메시지가 토론 화두를 던집니다.
@@ -37,7 +39,6 @@ cogs/sentences.py
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import html
 import json
 import logging
@@ -53,7 +54,15 @@ from discord import app_commands
 from discord.ext import commands
 
 from database import Database, Row
-from utils.buttons import close_controls
+from utils.buttons import TimedView
+from utils.expressions import (
+    SHARE_NOTICE,
+    ShareButton,
+    category_meta,
+    expression_line,
+    safe_text,
+    truncate,
+)
 from utils.interactions import ERROR_MESSAGE, run_safely, send_error, send_private
 from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS, reward_text
 from utils.sentence_seed import DAILY_CATEGORIES, SEED_SENTENCES
@@ -75,7 +84,8 @@ SUBMISSION_MIN_LENGTH = 2
 SUBMISSION_MAX_LENGTH = 300
 SUBMISSION_MAX_LINES = 6
 MODAL_TIMEOUT = 3600.0       # 초 - 모달 창을 열어 둔 채 기다려 주는 최대 시간
-MY_WORDS_TIMEOUT = 600.0     # 초 - 제출 뒤 '내가 쓴 단어' 메뉴를 쓸 수 있는 시간 (상호작용 토큰 15분 안)
+SUBMISSION_VIEW_TIMEOUT = 600.0  # 초 - 제출 완료 화면의 메뉴 · 버튼을 쓸 수 있는 시간 (상호작용 토큰 15분 안)
+SHARED_SHOWN = 3             # 참고 예시 화면에 함께 보여 줄 '우리 교실 표현' 수
 MISSING_TERMS_SHOWN = 8      # 찾지 못한 낱말을 몇 개까지 보여 줄지
 THREAD_AUTO_ARCHIVE = 10080  # 분 (7일) - 대화가 없으면 이만큼 뒤 스레드가 보관됩니다 (제출하면 다시 열림)
 THREAD_NAME_PREFIX = "💬 수어 토론: "
@@ -86,14 +96,6 @@ MISSING_SENTENCE_MESSAGE = "이 문장을 찾을 수 없어요 🥲 `/문장수�
 THREAD_ALREADY_EXISTS = 160004  # 이 메시지에는 이미 스레드가 있음
 THREAD_ARCHIVED = 50083         # 보관된 스레드라 바로 보낼 수 없음
 
-# 갈래별 이모지 · 보여 줄 이름 · 색 (DB 값은 utils/sentence_seed.py 의 CATEGORIES)
-CATEGORY_META: dict[str, tuple[str, str, discord.Color]] = {
-    "속담": ("🧓", "한국 속담", discord.Color.from_rgb(224, 168, 91)),
-    "격언": ("📜", "격언 · 사자성어", discord.Color.from_rgb(201, 140, 120)),
-    "명언": ("💡", "명언 · 문학", discord.Color.from_rgb(122, 198, 160)),
-    "일상회화": ("☕", "일상 회화", discord.Color.from_rgb(126, 179, 255)),
-    "VRChat": ("🥽", "VRChat 실전 수어", discord.Color.from_rgb(167, 139, 216)),
-}
 DIFFICULTY_LABELS = {1: "⭐ 입문", 2: "⭐⭐ 초급", 3: "⭐⭐⭐ 중급"}
 GUIDE_TEXT = (  # 두 줄 구조: 어순 · 표정 안내 한 줄 + 격려 한 줄
     "🧭 **시간 → 장소 → 주제 → 행동** 순으로 놓고, 질문 · 부정은 **표정과 고개**로 더해요.\n"
@@ -134,10 +136,6 @@ def today_kst() -> date:
     return datetime.now(KST).date()
 
 
-def category_meta(category: str) -> tuple[str, str, discord.Color]:
-    return CATEGORY_META.get(category, ("🗣️", category, discord.Color.blurple()))
-
-
 def related_ids(sentence: Row) -> list[int]:
     """related_word_ids(JSON 배열)를 읽습니다. 형식이 깨져 있으면 빈 목록."""
     try:
@@ -148,20 +146,11 @@ def related_ids(sentence: Row) -> list[int]:
         return []
 
 
-def truncate(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
 def clean_submission(text: str) -> str:
     """제출한 글을 다듬습니다. (줄마다 공백 정리 · 빈 줄 제거 · 줄 수 · 길이 제한)"""
     lines = [" ".join(line.split()) for line in text.splitlines()]
     lines = [line for line in lines if line][:SUBMISSION_MAX_LINES]
     return "\n".join(lines)[:SUBMISSION_MAX_LENGTH]
-
-
-def safe_text(text: str) -> str:
-    """유저 글을 임베드에 그대로 보이도록 마크다운 · 멘션을 무력화합니다."""
-    return discord.utils.escape_mentions(discord.utils.escape_markdown(text))
 
 
 def format_gloss(gloss: str) -> str:
@@ -246,8 +235,11 @@ def build_sentence_embed(
     return embed
 
 
-def build_gloss_embed(sentence: Row, *, mine: str = "") -> discord.Embed:
-    """참고용 예시 어순 (본인에게만). mine 이 있으면 내 수어문을 위에 함께 보여 줍니다."""
+def build_gloss_embed(sentence: Row, *, mine: str = "", shared: Iterable[str] = ()) -> discord.Embed:
+    """
+    참고용 예시 어순 (본인에게만).
+    mine(내 수어문)은 예시 위에, shared(우리 교실 표현)는 예시 아래에 함께 보여 줍니다.
+    """
     _, _, color = category_meta(sentence["category"])
     embed = discord.Embed(
         title="💡 참고용 예시 어순", description=f"> {sentence['korean_text']}", color=color
@@ -255,6 +247,9 @@ def build_gloss_embed(sentence: Row, *, mine: str = "") -> discord.Embed:
     if mine:
         embed.add_field(name="✍️ 내 수어문", value=safe_text(mine), inline=False)
     embed.add_field(name="📝 수어 순서로 적은 예시", value=format_gloss(sentence["ksl_gloss"]), inline=False)
+    lines = [expression_line(text) for text in shared]
+    if lines:
+        embed.add_field(name="📖 우리 교실 표현", value="\n".join(lines), inline=False)
     if sentence["translation_tip"]:
         embed.add_field(
             name="🙂 표현 팁 · 표정과 몸짓", value=truncate(sentence["translation_tip"], 1024), inline=False
@@ -394,11 +389,14 @@ def build_card_view(
 class SubmissionModal(discord.ui.Modal):
     """수어문을 적는 모달 창. (제출하면 Sentences.handle_submission)"""
 
-    def __init__(self, cog: Sentences, sentence: Row, card: discord.Message | None) -> None:
+    def __init__(
+        self, cog: Sentences, sentence: Row, card: discord.Message | None, *, post: bool = True
+    ) -> None:
         super().__init__(title="✍️ 내 수어문 작성하기", timeout=MODAL_TIMEOUT)
         self.cog = cog
         self.sentence = sentence
         self.card = card
+        self.post = post  # False 면 채널에 올리지 않습니다 (/우리표현 의 [나도 해 보기])
         self.text: discord.ui.TextInput[SubmissionModal] = discord.ui.TextInput(
             label=truncate(f"📝 {sentence['korean_text']}", 45),  # 라벨은 45자까지
             style=discord.TextStyle.paragraph,
@@ -409,26 +407,29 @@ class SubmissionModal(discord.ui.Modal):
         self.add_item(self.text)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self.cog.handle_submission(interaction, self.sentence, str(self.text.value), self.card)
+        await self.cog.handle_submission(
+            interaction, self.sentence, str(self.text.value), self.card, post=self.post
+        )
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         log.exception("수어문 제출 처리 중 오류", exc_info=error)
         await send_error(interaction)
 
 
-class MyWordsView(discord.ui.View):
+class SubmissionView(TimedView):
     """
-    제출 완료 메시지(나에게만)의 '🔎 내가 쓴 단어 수어 그림 보기' 메뉴.
-    고르면 그 단어의 수어 그림 카드가 나에게만 열립니다. MY_WORDS_TIMEOUT 뒤 메뉴가 잠깁니다.
+    제출 완료 메시지(나에게만)의 메뉴와 버튼. SUBMISSION_VIEW_TIMEOUT 뒤 잠깁니다.
+    - '🔎 내가 쓴 단어 수어 그림 보기' 메뉴: 고르면 그 단어 카드가 나에게만 열립니다. (찾은 단어가 있을 때만)
+    - [📖 우리 교실 표현에 싣기] 버튼 (서버에서 제출했을 때만)
     """
 
-    def __init__(self, cog: Sentences, matches: list[WordMatch], words: dict[int, Row]) -> None:
-        super().__init__(timeout=MY_WORDS_TIMEOUT)
+    def __init__(
+        self, cog: Sentences, matches: list[WordMatch], words: dict[int, Row], share: ShareButton | None = None
+    ) -> None:
+        super().__init__(timeout=SUBMISSION_VIEW_TIMEOUT)
         self.cog = cog
         self.matches = {m.word_id: m for m in matches}
-        self.message: discord.WebhookMessage | None = None
-        self._last_interaction: discord.Interaction | None = None
-        self.select: discord.ui.Select[MyWordsView] = discord.ui.Select(
+        self.select: discord.ui.Select[SubmissionView] = discord.ui.Select(
             placeholder="🔎 내가 쓴 단어 수어 그림 보기",
             options=[
                 discord.SelectOption(
@@ -441,21 +442,16 @@ class MyWordsView(discord.ui.View):
             ],
         )
         self.select.callback = self._on_select  # type: ignore[method-assign]
-        self.add_item(self.select)
+        if matches:
+            self.add_item(self.select)
+        if share is not None:
+            self.add_item(share)
 
     async def _on_select(self, interaction: discord.Interaction) -> None:
         match = self.matches.get(int(self.select.values[0]))
         if match is not None:
-            self._last_interaction = interaction  # 닫을 때 가장 최근 토큰을 씁니다 (처음 토큰은 15분이면 만료)
+            self.last_interaction = interaction
             await run_safely(interaction, "문장 수어 내가 쓴 단어", self.cog.show_my_word(interaction, match, self))
-
-    async def on_timeout(self) -> None:
-        close_controls(self)
-        with contextlib.suppress(discord.HTTPException):
-            if self._last_interaction is not None:
-                await self._last_interaction.edit_original_response(view=self)
-            elif self.message is not None:
-                await self.message.edit(view=self)
 
 
 # ── Cog ─────────────────────────────────────────────────────────
@@ -589,15 +585,30 @@ class Sentences(commands.Cog, name=COG_NAME):
         if sentence is None:
             await interaction.response.send_message(MISSING_SENTENCE_MESSAGE, ephemeral=True)
             return
-        await interaction.response.send_message(embed=build_gloss_embed(sentence), ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        shared = await self.shared_texts(interaction.guild_id, sentence_id)
+        await interaction.followup.send(embed=build_gloss_embed(sentence, shared=shared), ephemeral=True)
 
-    async def open_submission_modal(self, interaction: discord.Interaction, sentence_id: int) -> None:
+    async def shared_texts(self, guild_id: int | None, sentence_id: int, *, mine: str = "") -> list[str]:
+        """참고 예시 옆에 보여 줄 우리 교실 표현 몇 개. (읽지 못해도 참고 예시는 그대로 보여 줍니다)"""
+        if guild_id is None:
+            return []
+        try:
+            rows = await self.db.get_shared_texts(guild_id, sentence_id)
+        except Exception:
+            log.exception("우리 교실 표현을 읽지 못했습니다. (참고 예시만 보여 줍니다)")
+            return []
+        return [row["submission_text"] for row in rows if row["submission_text"] != mine][:SHARED_SHOWN]
+
+    async def open_submission_modal(
+        self, interaction: discord.Interaction, sentence_id: int, *, post: bool = True
+    ) -> None:
         # 모달은 3초 안에 띄워야 해서 응답을 미룰 수 없습니다. 문장은 메모리에서 바로 꺼냅니다.
         sentence = await self.get_sentence(sentence_id)
         if sentence is None:
             await interaction.response.send_message(MISSING_SENTENCE_MESSAGE, ephemeral=True)
             return
-        await interaction.response.send_modal(SubmissionModal(self, sentence, interaction.message))
+        await interaction.response.send_modal(SubmissionModal(self, sentence, interaction.message, post=post))
 
     async def show_related_word(
         self, interaction: discord.Interaction, sentence_id: int, word_id: int
@@ -650,6 +661,8 @@ class Sentences(commands.Cog, name=COG_NAME):
         sentence: Row,
         raw_text: str,
         card: discord.Message | None,
+        *,
+        post: bool = True,
     ) -> None:
         text = clean_submission(raw_text)
         if len(text) < SUBMISSION_MIN_LENGTH:
@@ -679,7 +692,7 @@ class Sentences(commands.Cog, name=COG_NAME):
         posted = await self.post_submission(
             card or interaction.message, sentence,
             build_submission_embed(interaction.user, text, sentence, ordinal),
-        )
+        ) if post else None
 
         lines = []
         if rewarded and user is not None:
@@ -689,30 +702,41 @@ class Sentences(commands.Cog, name=COG_NAME):
             )
         else:
             lines.append("✅ **수어문을 등록했어요!** 오늘 참여 보상은 이미 받았어요. 내일 또 도전해 주세요.")
-        if posted is not None:
+        if not post:
+            lines.append("🔒 채널에 올리지 않았어요. 이 수어문은 나만 볼 수 있어요.")
+        elif posted is not None:
             lines.append(f"💬 [토론 스레드에서 보기]({posted.jump_url}) · 다른 분들의 수어문에도 의견을 남겨 보세요!")
         else:
             lines.append(
                 "⚠️ 토론 스레드에 올리지 못했어요. 서버 관리자에게 봇의 **'공개 스레드 만들기' · "
                 "'스레드에서 메시지 보내기'** 권한을 확인해 달라고 알려 주세요. (제출 기록과 보상은 저장됐어요)"
             )
-        view = await self._my_words_view(text, lines)
+        matches, words = await self._find_my_words(text, lines)
+        share = None
+        if interaction.guild_id is not None:
+            share = ShareButton(self.db, submission_id)
+            lines.append(SHARE_NOTICE)
+        view = SubmissionView(self, matches, words, share) if matches or share else None
         lines.append("👇 내 수어문과 참고 예시를 나란히 살펴보세요. 정답이 아니라 여러 표현 중 하나예요!")
         message = await interaction.followup.send(
-            "\n".join(lines), embed=build_gloss_embed(sentence, mine=text),
+            "\n".join(lines),
+            embed=build_gloss_embed(
+                sentence, mine=text,
+                shared=await self.shared_texts(interaction.guild_id, int(sentence["id"]), mine=text),
+            ),
             view=view or discord.utils.MISSING, ephemeral=True, wait=True,
         )
         if view is not None:
             view.message = message
 
-    async def _my_words_view(self, text: str, lines: list[str]) -> MyWordsView | None:
-        """수어문에서 사전 단어를 찾아 메뉴를 만들고, 안내 한 줄을 lines 에 덧붙입니다. (실패해도 제출은 그대로)"""
+    async def _find_my_words(self, text: str, lines: list[str]) -> tuple[list[WordMatch], dict[int, Row]]:
+        """수어문에서 사전 단어를 찾고, 안내 한 줄을 lines 에 덧붙입니다. (실패해도 제출은 그대로)"""
         try:
             matches, missing = (await self.word_index()).match_text(text)
             words = {int(w["word_id"]): w for w in await self.db.get_words_by_ids([m.word_id for m in matches])}
         except Exception:
             log.exception("수어문에서 사전 단어를 찾지 못했습니다. (제출은 그대로 저장됨)")
-            return None
+            return [], {}
 
         matches = [m for m in matches if m.word_id in words]  # 그사이 지워진 단어는 뺍니다
         missing_text = ""
@@ -723,14 +747,14 @@ class Sentences(commands.Cog, name=COG_NAME):
             lines.append(
                 "🔎 내 수어문에서 사전 단어를 찾지 못했어요. 단어를 띄어 쓰거나 `/수어검색` 으로 찾아보세요." + missing_text
             )
-            return None
+            return [], {}
         lines.append(
             f"🔎 내 수어문에서 사전 단어 **{len(matches)}개**를 찾았어요. "
             "아래 메뉴에서 수어 그림을 확인해 보세요!" + missing_text
         )
-        return MyWordsView(self, matches, words)
+        return matches, words
 
-    async def show_my_word(self, interaction: discord.Interaction, match: WordMatch, view: MyWordsView) -> None:
+    async def show_my_word(self, interaction: discord.Interaction, match: WordMatch, view: SubmissionView) -> None:
         # 메뉴를 처음 상태로 되돌려 같은 단어를 다시 골라도 열리게 합니다. (나에게만 보이는 메시지)
         await interaction.response.edit_message(view=view)
         word = await self.db.get_word_by_id(match.word_id)

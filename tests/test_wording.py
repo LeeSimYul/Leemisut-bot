@@ -143,7 +143,7 @@ async def test_my_words_menu_closes_through_the_latest_click(db) -> None:
     word_id = await add_word(db, "학교")
     match = MagicMock(word_id=word_id, label="학교")
     cog = MagicMock(show_my_word=AsyncMock())
-    view = sentences.MyWordsView(cog, [match], {word_id: await db.get_word_by_id(word_id)})
+    view = sentences.SubmissionView(cog, [match], {word_id: await db.get_word_by_id(word_id)})
     view.message = MagicMock(edit=AsyncMock())
     view.select._values = [str(word_id)]
     pressed = click()

@@ -2107,23 +2107,12 @@ class Database:
 
     # ── 우리 교실 표현 (/우리표현) ─────────────────────────────────
     # 본인이 실은 수어문만, 실은 서버에서만 보입니다. 누가 적었는지는 조회 결과에 넣지 않습니다.
-    async def share_submission(self, user_id: int, submission_id: int, guild_id: int) -> Row | None:
-        """내 수어문을 이 서버의 모음에 싣습니다. 반환: 실은 글과 원문 (내 글이 아니면 None)"""
-        async with self.backend.transaction():
-            updated = await self.backend.execute(
-                "UPDATE sentence_submissions SET shared_guild_id = ? WHERE id = ? AND user_id = ?",
-                (guild_id, submission_id, user_id),
-            )
-            if not updated:
-                return None
-            return await self.backend.fetch_one(
-                """
-                SELECT x.id, x.sentence_id, x.submission_text, s.korean_text
-                FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
-                WHERE x.id = ?
-                """,
-                (submission_id,),
-            )
+    async def share_submission(self, user_id: int, submission_id: int, guild_id: int) -> bool:
+        """내 수어문을 이 서버의 모음에 싣습니다. 반환: 실었는지 (내 글이 아니거나 지운 글이면 False)"""
+        return await self.backend.execute(
+            "UPDATE sentence_submissions SET shared_guild_id = ? WHERE id = ? AND user_id = ?",
+            (guild_id, submission_id, user_id),
+        ) > 0
 
     async def unshare_submission(self, user_id: int, submission_id: int) -> bool:
         """내 수어문을 모음에서 내립니다. 제출 기록은 그대로 남습니다. 반환: 실려 있던 글을 내렸는지"""
@@ -2152,13 +2141,13 @@ class Database:
         )
 
     async def get_shared_sentences(self, guild_id: int) -> list[Row]:
-        """이 서버의 모음에 표현이 실린 문장 (id, category, cnt=서로 다른 표현 수). 최근에 적은 글이 있는 문장부터."""
+        """이 서버의 모음에 표현이 실린 문장 (cnt = 서로 다른 표현 수). 최근에 적은 글이 있는 문장부터."""
         return await self.backend.fetch_all(
             """
-            SELECT s.id, s.category, COUNT(DISTINCT x.submission_text) AS cnt
+            SELECT s.id, s.category, s.korean_text, COUNT(DISTINCT x.submission_text) AS cnt
             FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
             WHERE x.shared_guild_id = ?
-            GROUP BY s.id, s.category
+            GROUP BY s.id, s.category, s.korean_text
             ORDER BY MAX(x.id) DESC
             """,
             (guild_id,),
@@ -2176,12 +2165,15 @@ class Database:
         )
 
     async def get_my_submissions(self, user_id: int, limit: int = 25) -> list[Row]:
-        """내가 제출한 수어문. 최근 것부터 (id, submission_text, shared_guild_id, korean_text)"""
+        """
+        내가 제출한 수어문 (id, submission_text, shared_guild_id, korean_text).
+        실은 글부터, 그다음 최근 글부터 나옵니다. (오래전에 실은 글도 찾아서 내릴 수 있게)
+        """
         return await self.backend.fetch_all(
             """
             SELECT x.id, x.submission_text, x.shared_guild_id, s.korean_text
             FROM sentence_submissions AS x JOIN sign_sentences AS s ON s.id = x.sentence_id
-            WHERE x.user_id = ? ORDER BY x.id DESC LIMIT ?
+            WHERE x.user_id = ? ORDER BY (x.shared_guild_id IS NULL), x.id DESC LIMIT ?
             """,
             (user_id, limit),
         )

@@ -134,12 +134,16 @@ class SignPaginatorView(discord.ui.View):
         async with self._lock:
             # 이동 폭을 잠금 안에서 적용해야 빠르게 두 번 눌렀을 때 두 칸 넘어갑니다.
             self.page = max(0, min(self.page + step, self.total_pages - 1))
-            embed = await self._get_page(self.page)
-            self._sync_buttons()
-            self.on_page_change()
-            self._last_interaction = interaction
-            # 버튼 상호작용의 원본 응답 = 버튼이 달린 메시지 (ephemeral 메시지도 수정 가능)
-            await interaction.edit_original_response(embed=embed, view=self)
+            await self._redraw(interaction)
+
+    async def _redraw(self, interaction: discord.Interaction) -> None:
+        """지금 페이지로 화면을 고칩니다. (_lock 을 잡고, 응답을 미룬 뒤에 부릅니다)"""
+        embed = await self._get_page(self.page)
+        self._sync_buttons()
+        self.on_page_change()
+        self._last_interaction = interaction
+        # 버튼 상호작용의 원본 응답 = 버튼이 달린 메시지 (ephemeral 메시지도 수정 가능)
+        await interaction.edit_original_response(embed=embed, view=self)
 
     # ── 권한 · 시간 초과 · 오류 ─────────────────────────────────
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

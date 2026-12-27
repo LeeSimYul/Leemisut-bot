@@ -5,7 +5,7 @@ cogs/privacy.py
 개인정보 처리방침의 '삭제 요청'을 회원이 직접 할 수 있게 합니다. 화면은 모두 본인에게만 보입니다.
 
 ■ 지우는 것: users · quiz_logs · user_quiz_notes · user_bookmarks · sentence_submissions ·
-  lesson_answers 의 내 행 전부
+  lesson_answers 의 내 행 전부 (우리 교실 표현에 실은 글은 sentence_submissions 에 있어 함께 사라집니다)
 ■ 남는 것
     - 삭제 요청 목록(deletion_requests): 유저 ID 와 지운 시각. 옛 백업을 복구했을 때 다시 지우는 데
       쓰고, 보관 기간이 지나면 이 Cog 가 하루 한 번 지웁니다.
@@ -48,7 +48,8 @@ def build_summary(user: Row | None, counts: dict[str, int]) -> str:
     return (
         f"레벨 {level_progress(exp)[0]} · 포인트 {points} · 연속 출석 {streak}일\n"
         f"퀴즈 기록 {counts['quiz_logs']}건 · 오답노트 {counts['user_quiz_notes']}개 · "
-        f"단어장 {counts['user_bookmarks']}개 · 제출한 수어문 {counts['sentence_submissions']}건 · "
+        f"단어장 {counts['user_bookmarks']}개 · 제출한 수어문 {counts['sentence_submissions']}건"
+        "(우리 교실 표현에 실은 글 포함) · "
         f"수업 복습 {counts['lesson_answers']}문제"
     )
 

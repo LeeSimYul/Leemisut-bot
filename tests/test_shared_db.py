@@ -34,10 +34,9 @@ async def test_submissions_stay_private_until_the_author_shares(sdb) -> None:
     mine = await submit(sdb, "나 배고프다")
     assert await sdb.get_shared_sentences(CLASS) == [] and await texts(sdb) == []
 
-    assert await sdb.share_submission(OTHER, mine, CLASS) is None  # 남의 글은 실을 수 없습니다
+    assert await sdb.share_submission(OTHER, mine, CLASS) is False  # 남의 글은 실을 수 없습니다
     assert await texts(sdb) == []
-    row = await sdb.share_submission(ME, mine, CLASS)
-    assert row["submission_text"] == "나 배고프다" and row["korean_text"] == "배고파요"
+    assert await sdb.share_submission(ME, mine, CLASS) is True
     assert await texts(sdb) == ["나 배고프다"]
     assert await texts(sdb, ELSEWHERE) == []  # 다른 서버에는 보이지 않습니다
     assert "user_id" not in (await sdb.get_shared_texts(CLASS, 1))[0].keys()  # 화면까지 누구 글인지 넘기지 않습니다
@@ -57,8 +56,8 @@ async def test_list_is_newest_first_and_same_text_is_shown_once(sdb) -> None:
         ("가", ME, 1), ("나", OTHER, 1), ("가", OTHER, 1), ("다", ME, 2),
     ):
         await sdb.share_submission(user, await submit(sdb, text, user_id=user, sentence_id=sentence), CLASS)
-    found = [(r["id"], r["category"], r["cnt"]) for r in await sdb.get_shared_sentences(CLASS)]
-    assert found == [(2, "속담", 1), (1, "일상회화", 2)]
+    found = [(r["id"], r["korean_text"], r["cnt"]) for r in await sdb.get_shared_sentences(CLASS)]
+    assert found == [(2, "누워서 떡 먹기", 1), (1, "배고파요", 2)]
     assert await texts(sdb) == ["나", "가"]
 
 
@@ -81,6 +80,9 @@ async def test_my_submissions_show_what_is_shared(sdb) -> None:
     assert [r["submission_text"] for r in rows] == [f"글{n}" for n in range(29, 4, -1)]
     assert rows[0]["shared_guild_id"] == CLASS and rows[1]["shared_guild_id"] is None
     assert rows[0]["korean_text"] == "배고파요"
+
+    await sdb.share_submission(ME, items[0], CLASS)  # 오래된 글이라도 실은 글은 목록에 있어야 내릴 수 있습니다
+    assert [r["id"] for r in await sdb.get_my_submissions(ME, limit=3)] == [items[-1], items[0], items[-2]]
 
 
 async def test_deleting_my_records_removes_my_shared_expressions(sdb) -> None:

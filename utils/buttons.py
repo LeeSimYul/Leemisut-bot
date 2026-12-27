@@ -11,6 +11,7 @@ utils/buttons.py
 """
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -104,6 +105,24 @@ def close_controls(view: discord.ui.View) -> None:
             item.placeholder = f"{CLOSED_TEXT}. 다시 열어 주세요."
         elif isinstance(item, discord.ui.Button) and not item.url and not is_lasting(item):
             item.disabled = True
+
+
+class TimedView(discord.ui.View):
+    """
+    나에게만 보이는 화면. 시간이 지나면 메뉴 · 버튼을 잠급니다.
+    누를 때마다 last_interaction 을 새로 적어 두세요. (처음 토큰은 15분이면 만료되어 화면을 고칠 수 없습니다)
+    """
+
+    message: discord.WebhookMessage | None = None
+    last_interaction: discord.Interaction | None = None
+
+    async def on_timeout(self) -> None:
+        close_controls(self)
+        with contextlib.suppress(discord.HTTPException):
+            if self.last_interaction is not None:
+                await self.last_interaction.edit_original_response(view=self)
+            elif self.message is not None:
+                await self.message.edit(view=self)
 
 
 def lasting_view(items: Iterable[discord.ui.Item[Any]]) -> discord.ui.View:
