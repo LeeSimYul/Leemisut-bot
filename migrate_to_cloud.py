@@ -9,8 +9,9 @@ migrate_to_cloud.py
     python migrate_to_cloud.py --sqlite data/백업.db --yes
 
 ■ 무엇을 옮기나요?
-    sign_words(수어 단어) · users(포인트 · 출석) · quiz_logs(퀴즈 기록) · user_bookmarks(단어장)
-    · user_quiz_notes(오답노트) · sentence_submissions(문장 수어 제출) 여섯 테이블을 전부 옮깁니다.
+    sign_words(수어 단어) · sign_sentences(문장 수어 문장) · users(포인트 · 출석) · quiz_logs(퀴즈 기록)
+    · user_bookmarks(단어장) · user_quiz_notes(오답노트) · sentence_submissions(문장 수어 제출)
+    일곱 테이블을 전부 옮깁니다.
     (원본에 없는 테이블 · 컬럼은 건너뜁니다) word_id · log_id 같은 ID도 그대로 옮겨서,
     퀴즈 기록과 단어장이 가리키는 단어가 어긋나지 않게 합니다.
 
@@ -60,8 +61,16 @@ class TableSpec:
 TABLES: tuple[TableSpec, ...] = (
     TableSpec(
         "sign_words",
-        ("word_id", "word_name", "meaning", "video_url", "image_url", "category", "detail_url"),
+        ("word_id", "word_name", "meaning", "video_url", "image_url", "category", "detail_url",
+         "image_urls", "aliases"),
         id_column="word_id",
+    ),
+    # 문장 수어 문장. 시드 파일에 없는 문장(DB 에만 있는 1000번대)도 있어 함께 옮깁니다.
+    # id 는 시드 번호를 그대로 쓰는 값이라 자동 증가가 아닙니다. (시퀀스 맞춤 없음)
+    TableSpec(
+        "sign_sentences",
+        ("id", "category", "korean_text", "ksl_gloss", "translation_tip", "difficulty", "source",
+         "related_word_ids", "created_at"),
     ),
     TableSpec(
         "users",
@@ -82,7 +91,7 @@ TABLES: tuple[TableSpec, ...] = (
         ("id", "user_id", "word_id", "wrong_count", "is_mastered", "last_wrong_at", "mastered_at"),
         id_column="id",
     ),
-    # 문장 수어 제출 기록. (문장 자체는 봇이 켜질 때 utils/sentence_seed.py 로 채우므로 옮기지 않습니다)
+    # 문장 수어 제출 기록.
     TableSpec(
         "sentence_submissions",
         ("id", "sentence_id", "user_id", "submission_text", "created_at"),
