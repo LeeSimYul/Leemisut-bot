@@ -41,9 +41,9 @@ cogs/sign_language.py
    메뉴에서 고른 단어 카드는 고른 사람에게만 열립니다. 메뉴는 누구나 쓸 수 있고, 페이지는 검색한 사람만 넘깁니다.
    (공용 컴포넌트: utils/paginator.py)
 ■ 오답노트: 퀴즈에서 틀린 단어는 user_quiz_notes 에 자동으로 쌓입니다. (시간 초과는 오답이 아닙니다)
-   /오답노트 로 많이 틀린 순서대로 보고, /복습퀴즈 로 맞히면 해결(마스터)됩니다.
+   /오답노트 로 많이 틀린 순서대로 봅니다.
    /오답노트 의 '자세히 보기' 메뉴로 단어를 고르면 사진 · 설명 · 링크 카드가 나에게만 열립니다.
-   /수어퀴즈 정답은 오답노트를 바꾸지 않습니다. (해결은 /복습퀴즈 로만)
+   어느 퀴즈(/수어퀴즈 · /복습퀴즈 · 수업 복습)에서든 그 단어를 맞히면 해결됩니다.
 ■ /수어퀴즈 는 30% 확률로 오답노트의 미해결 단어를 정답으로 내는 복습 문제를 냅니다.
    풀이 결과(정답 · 오답)는 모두 quiz_logs 에 기록됩니다.
 ■ 퀴즈 카드·버튼·채점 결과는 명령어를 부른 본인에게만 보입니다. (ephemeral · 채널 도배 방지)
@@ -122,9 +122,6 @@ PREFETCH_MAX_USERS = 500    # 한 번에 미리 받을 최대 유저 수
 
 # 오답 복습: /수어퀴즈 에서 이 확률로 오답노트의 미해결 단어를 정답으로 냅니다.
 REVIEW_PROBABILITY = 0.3
-REVIEW_POOL_SIZE = 10   # 복습 후보로 볼 오답 수 (많이 틀린 → 최근에 틀린 순)
-# /복습퀴즈 출제 후보 수. 이 안에서 많이 틀린 단어일수록 자주 나오도록 가중치를 줍니다.
-REVIEW_QUIZ_POOL_SIZE = 30
 REVIEW_NOTICE = "📒 틀린 단어는 오답노트에 담겨요. `/복습퀴즈` 로 다시 도전해 보세요!"
 NOTES_EMPTY_MESSAGE = "현재 등록된 오답이 없습니다! 모든 수어 단어를 완벽히 마스터하셨네요 🎉"
 SAVE_FAILED_NOTICE = (
@@ -315,7 +312,7 @@ def build_note_detail_embed(word: Row) -> tuple[discord.Embed, str | None]:
         f"❌ 오답 **{word['wrong_count']}**회 · "
         f"🗓️ 마지막으로 틀린 날 {format_kst_date(word['last_wrong_at'])}"
     )
-    embed.set_footer(text="/복습퀴즈 에서 맞히면 오답노트에서 해결돼요 🤟")
+    embed.set_footer(text="퀴즈에서 맞히면 오답노트에서 빠져요")
     return embed, content
 
 
@@ -348,7 +345,7 @@ class QuizOutcome:
     granted: bool = False              # 보상을 받았는지
     used_today: int = 0                # 오늘 사용한 보상 횟수 (-1 = DB 오류로 기록 실패)
     user: Row | None = None  # 보상 뒤 최신 유저 정보
-    mastered: bool = False             # /복습퀴즈: 이번 정답으로 오답노트에서 해결했는지
+    mastered: bool = False             # 이번 정답으로 오답노트에서 해결했는지
     wrong_count: int = 0               # 오답일 때 이 단어의 누적 오답 횟수
 
     @property
@@ -391,15 +388,12 @@ class SignQuizView(discord.ui.View):
         answer: Row,
         choices: list[Row],
         embed: discord.Embed,
-        *,
-        is_review: bool = False,
     ) -> None:
         super().__init__(timeout=QUIZ_TIMEOUT)
         self.db = db
         self.owner = owner
         self.answer = answer
         self.embed = embed
-        self.is_review = is_review  # 오답 복습으로 나온 문제인지 (결과 문구가 달라집니다)
         # followup.send(wait=True) 로 받은 메시지 (시간 초과 시 수정용)
         self.message: discord.Message | discord.WebhookMessage | None = None
         self.answered = False
@@ -512,14 +506,14 @@ class SignQuizView(discord.ui.View):
     async def _record(self, is_correct: bool) -> QuizOutcome:
         """
         풀이 결과를 기록합니다. (answered 플래그 뒤에서 불러 한 문제에 한 번만 기록)
-          - 정답 : quiz_logs 기록 + 일일 상한선 안에서 보상 (오답노트는 그대로)
+          - 정답 : quiz_logs 기록 + 일일 상한선 안에서 보상 (오답노트에 있던 단어면 해결)
           - 오답 : quiz_logs 기록 + 오답노트에 담기 (누적 횟수 +1)
         DB 오류로 기록하지 못하면 used_today=-1 로 돌려줍니다. (상한선 도달과 구분하기 위한 값)
         """
         word_id = self.answer["word_id"]
         try:
             if is_correct:
-                granted, used, user = await self.db.record_quiz_reward(
+                granted, used, user, resolved = await self.db.record_quiz_reward(
                     self.owner.id,
                     word_id,
                     today_kst(),
@@ -527,7 +521,7 @@ class SignQuizView(discord.ui.View):
                     exp=REWARD_EXP,
                     max_daily_rewards=MAX_DAILY_QUIZ_REWARDS,
                 )
-                return QuizOutcome(granted=granted, used_today=used, user=user)
+                return QuizOutcome(granted=granted, used_today=used, user=user, mastered=resolved)
             wrong_count = await self.db.record_quiz_wrong(self.owner.id, word_id)
             return QuizOutcome(wrong_count=wrong_count)
         except Exception:
@@ -540,9 +534,8 @@ class SignQuizView(discord.ui.View):
 
     def _correct_message(self, outcome: QuizOutcome) -> tuple[str, str]:
         praise = (
-            "🎓 전에 틀렸던 단어를 이번엔 맞히셨어요! "
-            "`/복습퀴즈` 에서도 맞히면 오답노트에서 해결돼요."
-            if self.is_review else "눈썰미가 대단하시네요 👏"
+            "전에 틀렸던 단어를 이번엔 맞히셨어요! 오답노트에서 뺐어요."
+            if outcome.mastered else "눈썰미가 대단하시네요 👏"
         )
         if outcome.granted and outcome.user is not None:
             reward_line = (
@@ -629,10 +622,10 @@ class ReviewQuizView(SignQuizView):
         if outcome.failed:
             return f"🎉 정답이에요! — {self._answer_label()}", SAVE_FAILED_NOTICE
         if not outcome.mastered:
-            # 같은 단어로 띄운 다른 /복습퀴즈 에서 방금 해결된 경우 (해결 1번에 보상은 1번만 드려요)
+            # 같은 단어로 띄운 다른 문제에서 방금 해결된 경우 (해결 1번에 보상은 1번만 드려요)
             return (
                 f"✅ 정답이에요! — {self._answer_label()}",
-                "이 단어는 방금 다른 복습 문제에서 이미 해결됐어요. (해결 1번에 보상은 1번만 드려요)",
+                "이 단어는 방금 다른 문제에서 이미 해결됐어요. (해결 1번에 보상은 1번만 드려요)",
             )
 
         headline = (
@@ -1258,7 +1251,7 @@ class SignLanguage(commands.Cog, name="수어"):
 
         # 사진은 처음 보낼 때 첨부 파일로 올리고, 채점 화면으로 고칠 때는 그 파일이 그대로 남습니다.
         photo = await self.photos.attach(embed, word_images(answer))
-        view = SignQuizView(self.db, interaction.user, answer, choices, embed, is_review=is_review)
+        view = SignQuizView(self.db, interaction.user, answer, choices, embed)
         # wait=True 를 줘야 메시지 객체가 돌아옵니다 (시간 초과 시 수정에 필요)
         # ephemeral=True 로 보내도 채점 화면까지 계속 비공개로 유지됩니다.
         #   - 버튼 클릭: interaction.response.edit_message() 가 같은 비공개 메시지를 고침
@@ -1277,7 +1270,7 @@ class SignLanguage(commands.Cog, name="수어"):
         """
         if self.rng.random() >= REVIEW_PROBABILITY:
             return None  # 70% 는 DB를 조회하지 않고 바로 무작위 출제
-        wrong_words = await self.db.get_user_wrong_words(user_id, limit=REVIEW_POOL_SIZE)
+        wrong_words = await self.db.get_user_wrong_words(user_id, limit=None)
         playable = [w for w in wrong_words if has_quiz_media(w)]
         return self.rng.choice(playable) if playable else None
 
@@ -1332,9 +1325,7 @@ class SignLanguage(commands.Cog, name="수어"):
         if not await safe_defer(interaction, ephemeral=True):
             return
 
-        notes = await self.db.get_user_wrong_words(
-            interaction.user.id, limit=REVIEW_QUIZ_POOL_SIZE
-        )
+        notes = await self.db.get_user_wrong_words(interaction.user.id, limit=None)
         if not notes:
             # 미해결 오답이 없으면 퀴즈를 만들지 않고 바로 안내합니다.
             embed = discord.Embed(

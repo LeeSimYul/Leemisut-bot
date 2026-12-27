@@ -477,6 +477,8 @@ class LessonQuizView(discord.ui.View):
             self.embed.description += "\n이미 답한 단어라 기록은 처음 답 그대로예요."
         elif not is_correct:
             self.embed.description += "\n📒 오답노트에 담았어요. `/복습퀴즈` 로 다시 도전할 수 있어요."
+        elif result.resolved:
+            self.embed.description += "\n📒 전에 틀렸던 단어예요. 이번에 맞혀서 오답노트에서 뺐어요."
 
         self.embed.clear_fields()
         self.embed.url = secure_url(row_get(word, "detail_url")) or None

@@ -101,7 +101,7 @@ async def test_quiz_reward_respects_daily_cap(db, monkeypatch) -> None:
 
     # 한국 시간 자정(UTC 15시)을 넘기면 상한이 새로 시작됩니다
     monkeypatch.setattr("database._now_iso", lambda: "2026-12-19T15:00:00.000000+00:00")
-    granted_next, used, _ = await db.record_quiz_reward(
+    granted_next, used, *_ = await db.record_quiz_reward(
         7, word["word_id"], date(2026, 12, 20), points=5, exp=5, max_daily_rewards=2
     )
     assert granted_next is True and used == 1

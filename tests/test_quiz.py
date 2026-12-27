@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
+from cogs import sign_language as module
 from cogs.sign_language import SignLanguage, SignQuizView
 from utils.quiz import build_choices, same_sign
 
@@ -135,3 +136,41 @@ async def test_running_out_of_time_shows_the_answer_without_recording(db, comman
     late = await answer(view, True)  # 늦게 도착한 클릭도 기록하지 않습니다
     late.edit_original_response.assert_not_awaited()
     assert len(await db.backend.fetch_all("SELECT 1 FROM quiz_logs")) == 1
+
+
+# ── 어느 퀴즈에서든 맞히면 오답노트에서 해결됩니다 ───────────────
+async def open_notes(db, user_id: int = ME) -> set[int]:
+    return {int(row["word_id"]) for row in await db.get_user_wrong_words(user_id, limit=None)}
+
+
+async def test_correct_quiz_answer_clears_the_note(db, monkeypatch) -> None:
+    monkeypatch.setattr(module, "REVIEW_PROBABILITY", 1.0)
+    word_id = int((await db.get_random_words(1))[0]["word_id"])
+    for user_id in (ME, OTHER):
+        await db.record_quiz_wrong(user_id, word_id)
+    interaction = await answer(await ask(make_cog(db)), True)
+    assert "오답노트에서 뺐어요" in interaction.edit_original_response.await_args.kwargs["embed"].description
+    assert await open_notes(db) == set() and await open_notes(db, OTHER) == {word_id}
+    user = await db.get_user(ME)
+    assert (user["points"], user["exp"]) == (10, 10)  # /수어퀴즈 보상만, 해결 보상을 따로 더하지 않습니다
+
+
+async def test_correct_answer_without_a_note_does_not_mention_notes(db) -> None:
+    cog = make_cog(db)
+    interaction = await answer(await ask(cog), True)
+    assert "오답노트" not in interaction.edit_original_response.await_args.kwargs["embed"].description
+
+
+@pytest.mark.parametrize("command", ["sign_quiz", "review_quiz"])
+async def test_every_open_note_can_come_up_for_review(db, monkeypatch, command: str) -> None:
+    """예전에는 많이 틀린 10개만 되풀이됐습니다."""
+    monkeypatch.setattr(module, "REVIEW_PROBABILITY", 1.0)  # /수어퀴즈 가 늘 오답노트에서 문제를 내도록
+    ids = {await add_word(db, f"낱말{n}") for n in range(40)}
+    for word_id in ids:
+        await db.record_quiz_wrong(ME, word_id)
+    cog = make_cog(db)
+    asked = set()
+    for seed in range(400):
+        cog.rng = random.Random(seed)
+        asked.add(int((await ask(cog, command)).answer["word_id"]))
+    assert asked == ids

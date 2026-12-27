@@ -162,3 +162,16 @@ async def test_my_answers_are_deleted_with_my_records(db) -> None:
     await db.delete_user_data(ME)
     assert await db.get_answered_word_ids(review, ME) == set()
     assert await db.get_answered_word_ids(review, OTHER) == {a}
+
+
+# ── 오답노트 ───────────────────────────────────────────────────
+async def test_correct_lesson_answer_clears_my_note(db) -> None:
+    a, b = await word_ids(db, 2)
+    for user in (ME, OTHER):
+        await db.record_quiz_wrong(user, a)
+    review = await db.claim_lesson_review(CHANNEL, TODAY, [a, b])
+    first = await db.record_lesson_answer(ME, review, a, True, TODAY, goal=2, **REWARD)
+    last = await db.record_lesson_answer(ME, review, b, True, TODAY, goal=2, **REWARD)
+    assert (first.resolved, last.resolved) == (True, False)
+    assert await db.get_user_wrong_words(ME, limit=None) == []
+    assert len(await db.get_user_wrong_words(OTHER, limit=None)) == 1

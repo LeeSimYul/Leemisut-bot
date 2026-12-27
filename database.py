@@ -103,6 +103,7 @@ class LessonAnswer(NamedTuple):
     recorded: bool  # 이번 답이 기록됐는지 (이미 답한 단어면 False)
     finished: bool  # 이번 답으로 복습을 끝까지 풀었는지
     granted: bool   # 보상을 받았는지 (하루 첫 완주만)
+    resolved: bool = False  # 이 답으로 오답노트의 단어를 해결했는지
 
 
 # quiz_logs.quiz_type - 퀴즈 종류마다 일일 보상 상한선을 따로 셉니다.
@@ -1767,12 +1768,12 @@ class Database:
         points: int,
         exp: int,
         max_daily_rewards: int,
-    ) -> tuple[bool, int, Row | None]:
+    ) -> tuple[bool, int, Row | None, bool]:
         """
         /수어퀴즈 정답을 기록하고, 일일 상한선 안에서만 보상을 지급합니다.
-        정답은 오답노트를 바꾸지 않습니다. (오답노트 해결은 /복습퀴즈 로만)
+        오답노트에 있던 단어면 해결 처리도 합니다. (해결했다고 보상을 더 주지는 않습니다)
 
-        반환: (보상 지급 여부, 오늘 사용한 보상 횟수, 최신 유저 정보 or None)
+        반환: (보상 지급 여부, 오늘 사용한 보상 횟수, 최신 유저 정보 or None, 오답노트에서 해결했는지)
         """
         async with self.backend.transaction():
             await self._lock_user_row(user_id)  # 잠금 → 기록 순서를 지켜 주세요
@@ -1781,8 +1782,17 @@ class Database:
                 user_id, log_id, today, quiz_type=QUIZ_TYPE_NORMAL,
                 points=points, exp=exp, max_daily_rewards=max_daily_rewards,
             )
+            resolved = await self._resolve_note(user_id, word_id)
         user = await self.get_user(user_id) if granted else None
-        return granted, used, user
+        return granted, used, user, resolved
+
+    async def _resolve_note(self, user_id: int, word_id: int) -> bool:
+        """오답노트의 단어를 해결(마스터) 처리합니다. 미해결 → 해결로 바뀐 그 한 번만 True."""
+        return await self.backend.execute(
+            "UPDATE user_quiz_notes SET is_mastered = 1, mastered_at = ?::text "
+            "WHERE user_id = ? AND word_id = ? AND is_mastered = 0",
+            (_now_iso(), user_id, word_id),
+        ) > 0
 
     async def _add_wrong_note(self, user_id: int, word_id: int) -> None:
         """오답노트에 담거나, 이미 있으면 횟수를 늘리고 다시 미해결로 돌립니다."""
@@ -1846,13 +1856,7 @@ class Database:
         async with self.backend.transaction():
             await self._lock_user_row(user_id)  # 잠금 → 기록 순서를 지켜 주세요
             log_id = await self._insert_quiz_log(user_id, word_id, True, QUIZ_TYPE_REVIEW)
-            mastered = await self.backend.execute(
-                """
-                UPDATE user_quiz_notes SET is_mastered = 1, mastered_at = ?::text
-                WHERE user_id = ? AND word_id = ? AND is_mastered = 0
-                """,
-                (_now_iso(), user_id, word_id),
-            ) > 0
+            mastered = await self._resolve_note(user_id, word_id)
 
             granted, used = False, 0
             if mastered:
@@ -2190,7 +2194,10 @@ class Database:
             ) > 0
             if not recorded:
                 return LessonAnswer(recorded=False, finished=False, granted=False)
-            if not is_correct:
+            resolved = False
+            if is_correct:
+                resolved = await self._resolve_note(user_id, word_id)
+            else:
                 await self._add_wrong_note(user_id, word_id)
 
             row = await self.backend.fetch_one(
@@ -2198,7 +2205,7 @@ class Database:
                 (review_id, user_id),
             )
             if row is None or int(row["cnt"]) != goal:
-                return LessonAnswer(recorded=True, finished=False, granted=False)
+                return LessonAnswer(recorded=True, finished=False, granted=False, resolved=resolved)
 
             await self.backend.execute(
                 "UPDATE lesson_answers SET is_final = 1 WHERE review_id = ? AND user_id = ? AND word_id = ?",
@@ -2218,7 +2225,7 @@ class Database:
                 """,
                 (points, exp, user_id, user_id, review_id, start_utc, end_utc),
             ) > 0
-        return LessonAnswer(recorded=True, finished=True, granted=granted)
+        return LessonAnswer(recorded=True, finished=True, granted=granted, resolved=resolved)
 
     async def count_lesson_finishers(self, review_id: int) -> int:
         """이 복습을 끝까지 푼 사람 수."""
