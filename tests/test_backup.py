@@ -70,6 +70,18 @@ def test_count_table_data_and_restore_toc() -> None:
     assert "TABLE public sign_words" in toc
 
 
+def test_restore_toc_skips_policies_for_missing_roles() -> None:
+    """새 서버에는 읽기 계정(leemisut_reader)이 없어, 규칙을 되살리려 하면 복구 전체가 멈춥니다."""
+    listing = (
+        "3535; 0 16779 ROW SECURITY public users postgres\n"
+        "3544; 3256 16867 POLICY public users leemisut_reader_select postgres\n"
+        "3390; 0 16779 TABLE DATA public users postgres"
+    )
+    toc = restore_toc(listing)
+    assert "POLICY" not in toc
+    assert "ROW SECURITY public users" in toc and "TABLE DATA public users" in toc
+
+
 def test_prune_keeps_recent_and_minimum(tmp_path: Path) -> None:
     now = time.time()
     names = []

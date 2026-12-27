@@ -152,10 +152,12 @@ def verify_dump(path: Path) -> int:
 
 def restore_toc(listing: str) -> str:
     """
-    복구 목차에서 public 스키마 자체를 만드는 항목을 뺍니다.
-    (새 DB 에는 public 이 이미 있어 'schema "public" already exists' 오류가 나기 때문)
+    복구 목차에서 새 DB 에 그대로 넣을 수 없는 항목을 뺍니다.
+    - public 스키마 자체: 새 DB 에 이미 있어 'schema "public" already exists' 오류가 납니다.
+    - RLS 읽기 규칙(POLICY): 집 PC 용 계정(leemisut_reader)이 새 서버에는 없어 복구가 멈춥니다.
+      봇은 규칙 없이도 동작하고, 집 PC 백업은 복구 뒤 sql/reader_role.sql 로 다시 켭니다.
     """
-    skip = re.compile(r" SCHEMA - public | COMMENT - SCHEMA public ")
+    skip = re.compile(r" SCHEMA - public | COMMENT - SCHEMA public | POLICY public ")
     return "\n".join(line for line in listing.splitlines() if not skip.search(line + " "))
 
 
