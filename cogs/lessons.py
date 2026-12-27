@@ -33,6 +33,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from database import Database, LessonAnswer, Row
+from utils.buttons import compare_button, review_button, save_button
 from utils.interactions import ERROR_MESSAGE, UNKNOWN_INTERACTION, run_safely, send_error
 from utils.lesson import (
     MAX_LESSON_WORDS,
@@ -47,7 +48,7 @@ from utils.lesson import (
     review_dates,
     short_date,
 )
-from utils.media import Photo, link_buttons, secure_url, send_with_media_fallback
+from utils.media import Photo, link_buttons, replacing_photo, secure_url, send_with_media_fallback
 from utils.quiz import build_choices
 from utils.rewards import LESSON_EXP, LESSON_POINTS
 from utils.word_card import (
@@ -404,6 +405,7 @@ class LessonQuizView(discord.ui.View):
         self.index = 0
         self.correct = 0
         self.unsaved = 0
+        self.choices: dict[int, Row] = {}  # 지금 문제의 보기
         self.phase = "ask"     # ask(고르는 중) → scored(채점함) → loading(다음 문제 준비) → ask
         self.embed = discord.Embed()
         self.edit: Any = None  # 이 메시지를 고치는 가장 최근 방법 (시간이 지났을 때 씀)
@@ -420,8 +422,10 @@ class LessonQuizView(discord.ui.View):
         content = set_media(embed, word)
         photo = await self.cog.attach_photo(embed, word)
         self.clear_items()
-        for choice in build_choices(word, self.lesson_words, self.fillers, self.cog.rng):
+        choices = build_choices(word, self.lesson_words, self.fillers, self.cog.rng)
+        for choice in choices:
             self.add_item(LessonChoice(self, choice, index))
+        self.choices = {int(choice["word_id"]): choice for choice in choices}
         for button in link_buttons(video_url=word["video_url"], row=1):
             self.add_item(button)
         self.index = index
@@ -485,17 +489,23 @@ class LessonQuizView(discord.ui.View):
         add_full_text_field(self.embed, "✋ 수어 설명", word["meaning"])
         for button in link_buttons(detail_url=row_get(word, "detail_url"), row=1):
             self.add_item(button)
+        self.add_item(save_button(int(word["word_id"]), row=1))
+        picked = self.choices[chosen.word_id]
+        if not is_correct and has_quiz_media(picked):
+            self.add_item(compare_button(chosen.word_id, picked["word_name"], row=2))
 
         # 창을 둘 띄웠다면 이 창에 문제가 남아 있어도 다른 창에서 이미 풀어 여기서 끝날 수 있습니다.
         finished = result is not None and result.finished
         if self.index + 1 < len(self.questions) and not finished:
             following: discord.ui.Button[LessonQuizView] = discord.ui.Button(
-                label="다음 문제", emoji="▶️", style=discord.ButtonStyle.primary, row=2
+                label="다음 문제", emoji="▶️", style=discord.ButtonStyle.primary, row=3
             )
             following.callback = self._on_next  # type: ignore[method-assign]
             self.add_item(following)
         else:
             self.embed.add_field(name="🏁 복습 끝!", value=self._summary(result), inline=False)
+            if self.correct <= self.index:  # 이번에 틀린 단어가 있으면 바로 이어서 복습할 수 있게
+                self.add_item(review_button("틀린 단어 다시 풀기", new_message=True, primary=True, row=3))
             self.stop()
         try:
             await send_with_media_fallback(interaction.edit_original_response, embed=self.embed, view=self)
@@ -528,14 +538,10 @@ class LessonQuizView(discord.ui.View):
         before, embed_before, shown = self.index, self.embed, list(self.children)
         try:
             embed, content, photo = await self.render(before + 1)
-
-            async def edit(*, file: discord.File | None = None, **kwargs: Any) -> Any:
-                # 앞 문제의 사진을 떼고 새 사진으로 바꿉니다. (사진이 없으면 떼기만)
-                return await interaction.edit_original_response(
-                    attachments=[file] if file is not None else [], **kwargs
-                )
-
-            await send_with_media_fallback(edit, embed=embed, view=self, photo=photo, content=content)
+            await send_with_media_fallback(
+                replacing_photo(interaction.edit_original_response),
+                embed=embed, view=self, photo=photo, content=content,
+            )
         except Exception:
             # 화면은 아직 앞 문제이므로 [다음 문제] 를 다시 누를 수 있게 되돌립니다
             self.index, self.embed, self.phase = before, embed_before, "scored"

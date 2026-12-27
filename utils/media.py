@@ -716,15 +716,16 @@ def link_buttons(
     return buttons
 
 
-def link_view(*, video_url: str | None = "", detail_url: str | None = "") -> discord.ui.View | None:
-    """링크 버튼만 담은 뷰. 붙일 버튼이 없으면 None 을 돌려줍니다."""
-    buttons = link_buttons(video_url=video_url, detail_url=detail_url)
-    if not buttons:
-        return None
-    view = discord.ui.View(timeout=None)  # 링크 버튼은 봇이 처리할 일이 없어 시간 제한이 필요 없습니다
-    for button in buttons:
-        view.add_item(button)
-    return view
+def replacing_photo(edit: Callable[..., Awaitable[T]]) -> Callable[..., Awaitable[T]]:
+    """
+    메시지를 다음 문제로 고칠 때 쓰는 edit. 앞 문제의 사진을 떼고 새 사진을 붙입니다. (사진이 없으면 떼기만)
+    send_with_media_fallback 의 send 자리에 넘깁니다. 이때는 photo 를 함께 넘겨도 됩니다.
+    """
+
+    async def send(*, file: discord.File | None = None, **kwargs: Any) -> T:
+        return await edit(attachments=[file] if file is not None else [], **kwargs)
+
+    return send
 
 
 # ── 400 거절 대비 ───────────────────────────────────────────────
@@ -771,7 +772,7 @@ async def send_with_media_fallback(
 
     photo 는 PhotoFetcher.attach() 가 돌려준 사진입니다. 첨부 파일(file=)로 함께 보내고,
     다시 보낼 때는 사진을 뺐으므로 첨부하지 않습니다.
-    수정(edit)에는 photo 를 넘기지 마세요. 처음 보낼 때 올린 첨부 파일은 수정해도 그대로 남고,
+    수정(edit)에는 photo 를 넘기지 마세요. (사진을 바꾸려면 replacing_photo) 처음 보낼 때 올린 첨부 파일은 수정해도 그대로 남고,
     임베드의 attachment:// 주소도 그 파일을 계속 가리킵니다.
 
     send 로는 followup.send · response.edit_message · message.edit 를 넘깁니다.

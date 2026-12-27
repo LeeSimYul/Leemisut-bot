@@ -1888,17 +1888,19 @@ class Database:
             return await self.backend.fetch_all(sql, (user_id,))
         return await self.backend.fetch_all(sql + " LIMIT ?", (user_id, limit))
 
-    async def count_mastered_notes(self, user_id: int) -> int:
-        """복습으로 해결한 오답노트 단어 수. (/오답노트 하단 표시용)"""
+    async def count_notes(self, user_id: int) -> tuple[int, int]:
+        """오답노트의 (남은 단어 수, 해결한 단어 수). 사전에서 지워진 단어는 세지 않습니다."""
         row = await self.backend.fetch_one(
             """
-            SELECT COUNT(*) AS cnt FROM user_quiz_notes AS n
+            SELECT COUNT(*) AS total, COALESCE(SUM(n.is_mastered), 0) AS mastered
+            FROM user_quiz_notes AS n
             JOIN sign_words AS w ON w.word_id = n.word_id
-            WHERE n.user_id = ? AND n.is_mastered = 1
+            WHERE n.user_id = ?
             """,
             (user_id,),
         )
-        return int(row["cnt"]) if row else 0
+        total, mastered = (int(row["total"]), int(row["mastered"])) if row else (0, 0)
+        return total - mastered, mastered
 
     # ── 나만의 단어장 ────────────────────────────────────────────
     async def toggle_bookmark(self, user_id: int, word_id: int) -> bool:
@@ -1907,24 +1909,33 @@ class Database:
         사전에 없는 word_id 면 LookupError 를 냅니다.
         """
         async with self.backend.transaction():
-            removed = await self.backend.execute(
-                "DELETE FROM user_bookmarks WHERE user_id = ? AND word_id = ?",
-                (user_id, word_id),
-            )
-            if removed > 0:
+            if await self.remove_bookmark(user_id, word_id):
                 return False
-
-            # 실제로 있는 단어일 때만 들어갑니다. (SELECT 결과가 없으면 아무것도 넣지 않음)
-            # ON CONFLICT DO NOTHING: 같은 순간 두 번 처리돼도 UNIQUE 오류 없이 넘어갑니다.
-            inserted = await self.backend.execute(
-                "INSERT INTO user_bookmarks (user_id, word_id, created_at) "
-                "SELECT ?::bigint, word_id, ?::text FROM sign_words WHERE word_id = ? "
-                "ON CONFLICT DO NOTHING",
-                (user_id, _now_iso(), word_id),
-            )
-            if inserted == 0 and await self.get_word_by_id(word_id) is None:
-                raise LookupError(f"word_id={word_id} 단어가 사전에 없습니다.")
+            await self.add_bookmark(user_id, word_id)
         return True
+
+    async def add_bookmark(self, user_id: int, word_id: int) -> bool:
+        """
+        단어장에 담기만 합니다. 반환: 새로 담았으면 True, 이미 있었으면 False (있던 것은 그대로 둡니다)
+        사전에 없는 word_id 면 LookupError 를 냅니다.
+        """
+        # 실제로 있는 단어일 때만 들어갑니다. (SELECT 결과가 없으면 아무것도 넣지 않음)
+        # ON CONFLICT DO NOTHING: 같은 순간 두 번 처리돼도 UNIQUE 오류 없이 넘어갑니다.
+        inserted = await self.backend.execute(
+            "INSERT INTO user_bookmarks (user_id, word_id, created_at) "
+            "SELECT ?::bigint, word_id, ?::text FROM sign_words WHERE word_id = ? "
+            "ON CONFLICT DO NOTHING",
+            (user_id, _now_iso(), word_id),
+        )
+        if inserted == 0 and await self.get_word_by_id(word_id) is None:
+            raise LookupError(f"word_id={word_id} 단어가 사전에 없습니다.")
+        return inserted > 0
+
+    async def remove_bookmark(self, user_id: int, word_id: int) -> bool:
+        """단어장에서 뺍니다. 반환: 담겨 있던 단어를 뺐으면 True"""
+        return await self.backend.execute(
+            "DELETE FROM user_bookmarks WHERE user_id = ? AND word_id = ?", (user_id, word_id)
+        ) > 0
 
     async def get_user_bookmarks(self, user_id: int) -> list[Row]:
         """

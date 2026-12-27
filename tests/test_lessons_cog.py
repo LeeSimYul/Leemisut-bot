@@ -11,6 +11,7 @@ import pytest
 
 from cogs import lessons as module
 from cogs.lessons import KST, Lessons, LessonQuizView, StartButton
+from quiz_helpers import custom_ids
 
 ME, OTHER, THIRD = 101, 202, 303
 GUILD, CHANNEL = 11, 21
@@ -354,6 +355,30 @@ async def test_solving_everything_rewards_and_updates_the_post(db, words) -> Non
     assert post.embeds[0].footer.text != post.edit.await_args.kwargs["embed"].footer.text
 
     assert "모두 풀었어요" in await open_quiz(make_cog(db), review)
+
+
+async def test_result_buttons_lead_on_without_changing_the_result(db, words) -> None:
+    """채점 화면: 단어장 담기 · 내가 고른 수어 보기 → 끝나면 [틀린 단어 다시 풀기] 는 새 메시지로."""
+    ids = list(words.values())[:2]
+    view = await open_quiz(make_cog(db), await make_review(db, ids))
+    assert custom_ids(view) == []  # 푸는 동안에는 정답 번호가 드러나는 버튼이 없습니다
+    right = int(view.questions[0]["word_id"])
+    picked = choice(view, False).word_id
+    await solve(view, right=False)
+    assert custom_ids(view) == [f"sign:save:{right}", f"sign:show:{picked}"]
+    assert not any(isinstance(item, discord.ui.DynamicItem) for item in view.children)  # tests/test_buttons.py 참고
+
+    await view.advance(click())
+    assert custom_ids(view) == []
+    await solve(view)
+    assert custom_ids(view) == [f"sign:save:{view.questions[1]['word_id']}", "sign:start:0"]
+
+
+async def test_perfect_lesson_has_nothing_to_review_again(db, words) -> None:
+    ids = list(words.values())[:1]
+    view = await open_quiz(make_cog(db), await make_review(db, ids))
+    await solve(view)
+    assert custom_ids(view) == [f"sign:save:{ids[0]}"]
 
 
 async def test_leaving_and_coming_back_resumes(db, words) -> None:

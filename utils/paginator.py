@@ -22,6 +22,8 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
+from utils.buttons import is_lasting
+
 log = logging.getLogger(__name__)
 
 PAGINATOR_TIMEOUT = 60.0  # 초 - 마지막 조작 후 이 시간이 지나면 버튼이 잠깁니다
@@ -154,7 +156,7 @@ class SignPaginatorView(discord.ui.View):
         """마지막 조작 후 timeout(기본 60초)이 지나면 버튼 · 메뉴를 모두 잠급니다."""
         async with self._lock:
             for item in self.children:
-                if isinstance(item, (discord.ui.Button, discord.ui.Select)):
+                if isinstance(item, (discord.ui.Button, discord.ui.Select)) and not is_lasting(item):
                     item.disabled = True
             try:
                 if self._last_interaction is not None:

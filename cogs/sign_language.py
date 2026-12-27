@@ -69,12 +69,27 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from database import QUIZ_TYPE_REVIEW, Database, Row
+from utils.buttons import (
+    DROP,
+    QUIZ,
+    REVIEW,
+    SAVE,
+    SHOW,
+    START,
+    SignButton,
+    compare_button,
+    drop_button,
+    lasting_view,
+    quiz_button,
+    review_button,
+    save_button,
+)
 from utils.hangul import josa
 from utils.media import (
     BUTTON_URL_LIMIT,
     PhotoFetcher,
     link_buttons,
-    link_view,
+    replacing_photo,
     secure_url,
     send_with_media_fallback,
 )
@@ -124,6 +139,8 @@ PREFETCH_MAX_USERS = 500    # 한 번에 미리 받을 최대 유저 수
 REVIEW_PROBABILITY = 0.3
 REVIEW_NOTICE = "📒 틀린 단어는 오답노트에 담겨요. `/복습퀴즈` 로 다시 도전해 보세요!"
 NOTES_EMPTY_MESSAGE = "현재 등록된 오답이 없습니다! 모든 수어 단어를 완벽히 마스터하셨네요 🎉"
+MISSING_WORD_MESSAGE = "이 단어는 지금 사전에 없어요. `/수어검색` 으로 다시 찾아 주세요."
+TOO_FEW_WORDS_MESSAGE = "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚"
 SAVE_FAILED_NOTICE = (
     "⚠️ 기록을 저장하지 못해 이번에는 보상을 드리지 못했어요.\n"
     "잠시 후 다시 도전해 주세요!"
@@ -189,9 +206,14 @@ async def safe_defer(interaction: discord.Interaction, *, ephemeral: bool = Fals
         return False
 
 
-def word_link_view(word: Row) -> discord.ui.View | None:
-    """단어 카드 아래에 붙일 '🎬 수어 영상 보기' · '📖 국립국어원 사전' 버튼. (없으면 None)"""
-    return link_view(video_url=word["video_url"], detail_url=row_get(word, "detail_url"))
+def word_card_view(word: Row) -> discord.ui.View:
+    """단어 카드 아래에 붙일 '🎬 수어 영상 보기' · '📖 국립국어원 사전' · '📌 단어장에 담기' 버튼."""
+    links = link_buttons(video_url=word["video_url"], detail_url=row_get(word, "detail_url"))
+    return lasting_view([*links, save_button(int(word["word_id"]))])
+
+
+def word_label(word: Row) -> str:
+    return f"**{word['word_name']}** [{word['category']}]"
 
 
 def masked(label: str, url: str) -> str:
@@ -218,7 +240,7 @@ def build_word_embed(
     detail_url = secure_url(row_get(word, "detail_url"))
     embed = discord.Embed(title=title, url=detail_url or None, color=color)
     add_full_text_field(embed, "✋ 수어 설명", word["meaning"])
-    # 영상 · 사전 링크는 메시지 아래 버튼(word_link_view)으로만 붙입니다.
+    # 영상 · 사전 링크는 메시지 아래 버튼(word_card_view)으로만 붙입니다.
     content = set_media(embed, word)
     return embed, content
 
@@ -347,6 +369,7 @@ class QuizOutcome:
     user: Row | None = None  # 보상 뒤 최신 유저 정보
     mastered: bool = False             # 이번 정답으로 오답노트에서 해결했는지
     wrong_count: int = 0               # 오답일 때 이 단어의 누적 오답 횟수
+    open_notes: int | None = None      # 오답노트에 남은 단어 수 (세지 못했으면 None)
 
     @property
     def failed(self) -> bool:
@@ -379,7 +402,6 @@ class QuizChoiceButton(discord.ui.Button["SignQuizView"]):
 class SignQuizView(discord.ui.View):
     # 하위 클래스(ReviewQuizView)가 바꿔 쓰는 안내 문구
     command_hint = "/수어퀴즈"
-    finish_footer = "한 문제 더 풀어 볼까요? /수어퀴즈 🤟"
 
     def __init__(
         self,
@@ -393,6 +415,7 @@ class SignQuizView(discord.ui.View):
         self.db = db
         self.owner = owner
         self.answer = answer
+        self.choices = {int(word["word_id"]): word for word in choices}
         self.embed = embed
         # followup.send(wait=True) 로 받은 메시지 (시간 초과 시 수정용)
         self.message: discord.Message | discord.WebhookMessage | None = None
@@ -446,6 +469,7 @@ class SignQuizView(discord.ui.View):
         # 2) 기록 · 보상 · 오답노트를 한 번에 처리합니다. (판단은 DB 안에서 원자적으로 이뤄집니다)
         is_correct = chosen.word_id == self.answer["word_id"]
         outcome = await self._record(is_correct)
+        outcome.open_notes = await self._count_open_notes()
 
         if is_correct:
             self.embed.color = COLOR_CORRECT
@@ -454,7 +478,7 @@ class SignQuizView(discord.ui.View):
             self.embed.color = COLOR_WRONG
             self.embed.title, self.embed.description = self._wrong_message(chosen, outcome)
 
-        self._finish_embed()
+        self._finish_embed(outcome.open_notes, None if is_correct else chosen)
         # 3) 채점 결과로 바꿉니다. 비공개(ephemeral) 메시지를 '그 자리에서' 고치므로 본인에게만 보입니다.
         #    먼저 응답하지 못했다면(만료 · 다른 프로세스가 응답) 처음 보낸 메시지를 직접 고칩니다.
         #    어느 쪽이든 채점 · 보상은 이미 DB 에 반영된 뒤라 실패해도 오류 화면은 띄우지 않습니다.
@@ -495,7 +519,7 @@ class SignQuizView(discord.ui.View):
         self.embed.color = COLOR_TIMEOUT
         self.embed.title = f"⌛ 정답은 {self._answer_label()}"
         self.embed.description = "시간이 지나 정답을 보여 드려요. 오답으로 세지 않았어요."
-        self._finish_embed()
+        self._finish_embed(await self._count_open_notes())
 
         if self.message is not None:
             try:
@@ -564,16 +588,36 @@ class SignQuizView(discord.ui.View):
             f"{notes_notice(outcome)}",
         )
 
-    def _finish_embed(self) -> None:
-        """정답 공개 후에만 설명 전문과 사전 링크(제목 · 버튼)를 붙입니다."""
+    async def _count_open_notes(self) -> int | None:
+        """오답노트에 남은 단어 수. 세지 못하면 None (채점 화면은 그대로 보여 줍니다)"""
+        try:
+            return (await self.db.count_notes(self.owner.id))[0]
+        except Exception:
+            log.exception("오답노트 개수를 세지 못했습니다. (user=%s)", self.owner.id)
+            return None
+
+    def _finish_embed(self, open_notes: int | None, chosen: QuizChoiceButton | None = None) -> None:
+        """정답 공개 후에만 설명 전문 · 사전 링크 · 단어장 버튼과 다음에 할 일 버튼을 붙입니다."""
         self.embed.clear_fields()
         # 제목을 누르면 사전 상세 페이지로 이동합니다. (정답 공개 후이므로 안전)
         if self.detail_url:
             self.embed.url = self.detail_url
         add_full_text_field(self.embed, "✋ 수어 설명", self.answer["meaning"])
+        self.embed.remove_footer()
         for button in link_buttons(detail_url=self.detail_url, row=1):
             self.add_item(button)
-        self.embed.set_footer(text=self.finish_footer)
+        self.add_item(save_button(int(self.answer["word_id"]), row=1))
+        picked = self.choices.get(chosen.word_id) if chosen is not None else None
+        if picked is not None and has_quiz_media(picked):
+            self.add_item(compare_button(chosen.word_id, picked["word_name"], row=2))
+        for button in self._next_buttons(open_notes):
+            self.add_item(button)
+
+    def _next_buttons(self, open_notes: int | None) -> list[discord.ui.Button]:
+        buttons = [quiz_button(row=3)]
+        if open_notes:
+            buttons.append(review_button(f"오답 복습 ({open_notes}개)", row=3))
+        return buttons
 
     async def on_error(
         self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item
@@ -595,7 +639,6 @@ class ReviewQuizView(SignQuizView):
     """
 
     command_hint = "/복습퀴즈"
-    finish_footer = "다음 복습 문제도 풀어 볼까요? /복습퀴즈 · 남은 오답은 /오답노트 🤟"
 
     async def _record(self, is_correct: bool) -> QuizOutcome:
         word_id = self.answer["word_id"]
@@ -645,7 +688,8 @@ class ReviewQuizView(SignQuizView):
                 f"({MAX_DAILY_REVIEW_REWARDS}/{MAX_DAILY_REVIEW_REWARDS}회)에 달성하여 "
                 "보상 없이 학습 기록만 남습니다."
             )
-        return f"🏆 복습 성공! — {self._answer_label()}", f"{headline}\n{reward_line}"
+        done = "\n오답노트를 모두 비웠어요! 🎉" if outcome.open_notes == 0 else ""
+        return f"🏆 복습 성공! — {self._answer_label()}", f"{headline}\n{reward_line}{done}"
 
     def _wrong_message(self, chosen: QuizChoiceButton, outcome: QuizOutcome) -> tuple[str, str]:
         return (
@@ -654,6 +698,14 @@ class ReviewQuizView(SignQuizView):
             "아래 설명과 영상으로 한 번 더 익혀 봐요! 💪\n"
             f"{self._still_open_notice(outcome)}",
         )
+
+    def _next_buttons(self, open_notes: int | None) -> list[discord.ui.Button]:
+        if not open_notes:
+            return [quiz_button("새 단어 퀴즈", row=3)]
+        return [
+            review_button(f"다음 복습 문제 (남은 오답 {open_notes}개)", primary=True, row=3),
+            quiz_button("새 단어 퀴즈", primary=False, row=3),
+        ]
 
     @staticmethod
     def _still_open_notice(outcome: QuizOutcome) -> str:
@@ -701,6 +753,7 @@ class NotesPaginatorView(SignPaginatorView):
         self.photos = photos
         self.detail_select = NoteDetailSelect()
         self.add_item(self.detail_select)
+        self.add_item(review_button("복습 시작", new_message=True, primary=True, row=2))
 
     def on_page_change(self) -> None:
         """메뉴의 선택지를 지금 페이지의 단어로 바꿉니다. (값은 전체 목록에서의 위치)"""
@@ -731,7 +784,7 @@ class NotesPaginatorView(SignPaginatorView):
         photo = await self.photos.attach(embed, word_images(word))
         await send_with_media_fallback(
             interaction.followup.send,
-            embed=embed, view=word_link_view(word), photo=photo, content=content, ephemeral=True,
+            embed=embed, view=word_card_view(word), photo=photo, content=content, ephemeral=True,
         )
 
 
@@ -828,6 +881,7 @@ class SearchCardView(discord.ui.View):
             video_url=word["video_url"], detail_url=row_get(word, "detail_url"), row=0
         ):
             self.add_item(button)
+        self.add_item(save_button(int(word["word_id"]), row=0))
         self.pick_select = SearchPickSelect(
             placeholder=placeholder, options=[search_option(w) for w in others[:25]], row=1
         )
@@ -870,12 +924,15 @@ class SignLanguage(commands.Cog, name="수어"):
         # 국립국어원 사진 서버는 http(80번)가 닫혀 있고 https(443번)만 열려 있어 https 로 받습니다.
         # (DB 주소 · 디스크 캐시 파일 이름은 원래 http 주소 그대로라 이미 옮겨 둔 캐시도 그대로 씁니다)
         self.photos = PhotoFetcher(https_download=True)
+        self._opening: set[int] = set()  # 버튼으로 문제를 여는 중인 유저 (연타하면 문제가 두 개 열리지 않게)
 
     async def cog_load(self) -> None:
+        self.bot.add_dynamic_items(SignButton)
         self.prefetch_daily_photos.start()
 
     async def cog_unload(self) -> None:
         self.prefetch_daily_photos.cancel()
+        self.bot.remove_dynamic_items(SignButton)
         await self.photos.close()
 
     # ── 다른 Cog 에서 쓰는 단어 카드 ─────────────────────────────
@@ -894,8 +951,75 @@ class SignLanguage(commands.Cog, name="수어"):
         photo = await self.photos.attach(embed, word_images(word))
         await send_with_media_fallback(
             interaction.followup.send,
-            embed=embed, view=word_link_view(word), photo=photo, content=content, ephemeral=True,
+            embed=embed, view=word_card_view(word), photo=photo, content=content, ephemeral=True,
         )
+
+    # ── 공용 버튼 (utils/buttons.py) ─────────────────────────────
+    async def on_button(self, interaction: discord.Interaction, action: str, word_id: int) -> None:
+        """카드 · 채점 화면의 버튼을 처리합니다. (오류 안내는 SignButton 이 맡습니다)"""
+        if action == SAVE:
+            await self._save_word(interaction, word_id)
+        elif action == DROP:
+            await self._drop_word(interaction, word_id)
+        elif action == SHOW:
+            await self._show_picked_word(interaction, word_id)
+        elif action in (QUIZ, REVIEW, START):
+            await self._open_from_button(interaction, review=action != QUIZ, replace=action != START)
+
+    async def _find_word(self, interaction: discord.Interaction, word_id: int) -> Row | None:
+        word = await self.db.get_word_by_id(word_id)
+        if word is None:
+            await interaction.followup.send(MISSING_WORD_MESSAGE, ephemeral=True)
+        return word
+
+    async def _save_word(self, interaction: discord.Interaction, word_id: int) -> None:
+        """담기만 합니다. 두 번 눌러도 빠지지 않고, 빼는 것은 [단어장에서 빼기] 로만 합니다."""
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        word = await self._find_word(interaction, word_id)
+        if word is None:
+            return
+        added = await self.db.add_bookmark(interaction.user.id, word_id)
+        text = "📌 내 단어장에 담았어요" if added else "📌 이미 내 단어장에 있어요"
+        await interaction.followup.send(
+            f"{text} : {word_label(word)}\n`/수어단어장` 에서 모아 볼 수 있어요.",
+            view=lasting_view([drop_button(word_id)]), ephemeral=True,
+        )
+
+    async def _drop_word(self, interaction: discord.Interaction, word_id: int) -> None:
+        await interaction.response.defer()  # 누른 안내 메시지를 그 자리에서 고칩니다
+        word = await self._find_word(interaction, word_id)
+        if word is None:
+            return
+        removed = await self.db.remove_bookmark(interaction.user.id, word_id)
+        text = "내 단어장에서 뺐어요" if removed else "이미 내 단어장에 없어요"
+        await interaction.edit_original_response(
+            content=f"{text} : {word_label(word)}", view=lasting_view([save_button(word_id, label="다시 담기")])
+        )
+
+    async def _show_picked_word(self, interaction: discord.Interaction, word_id: int) -> None:
+        """퀴즈에서 고른 오답의 수어 카드. 정답 화면은 그대로 두고 새 메시지로 보여 줘 둘을 견주게 합니다."""
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        word = await self._find_word(interaction, word_id)
+        if word is not None:
+            await self.send_word_card(
+                interaction, word, title=f"👀 내가 고른 답 : {word['word_name']} [{word['category']}]",
+                footer="정답과 무엇이 다른가요? 손 모양 · 손바닥 방향 · 위치 · 움직임을 견줘 보세요.",
+            )
+
+    async def _open_from_button(self, interaction: discord.Interaction, *, review: bool, replace: bool) -> None:
+        user_id = interaction.user.id
+        if user_id in self._opening:
+            await interaction.response.defer()
+            return
+        self._opening.add(user_id)
+        try:
+            if replace:
+                await interaction.response.defer()
+            else:
+                await interaction.response.defer(ephemeral=True, thinking=True)
+            await self._open_quiz(interaction, review=review, replace=replace)
+        finally:
+            self._opening.discard(user_id)
 
     # ── 오늘의 수어 사진 미리 받기 ──────────────────────────────
     @tasks.loop(time=PREFETCH_TIME)
@@ -987,7 +1111,7 @@ class SignLanguage(commands.Cog, name="수어"):
         photo = await self.photos.attach(embed, word_images(word))
         await send_with_media_fallback(
             interaction.followup.send,
-            embed=embed, view=word_link_view(word), photo=photo, content=content,
+            embed=embed, view=word_card_view(word), photo=photo, content=content,
         )
 
     # ── /수어검색 ────────────────────────────────────────────────
@@ -1124,7 +1248,7 @@ class SignLanguage(commands.Cog, name="수어"):
                 placeholder=f"🔍 '{keyword}'{josa(keyword, '이', '가')} 들어간 다른 단어 (나에게만 보여요)",
             )
         else:
-            view = word_link_view(word)
+            view = word_card_view(word)
         embed.set_footer(text="다른 단어도 찾아볼까요? /수어검색 🤟")
         photo = await self.photos.attach(embed, word_images(word))
         message = await send_with_media_fallback(
@@ -1208,6 +1332,22 @@ class SignLanguage(commands.Cog, name="수어"):
             )
         return choices
 
+    async def _suggest_words(self, current: str) -> list[tuple[Row, str]]:
+        """
+        자동완성 후보 (단어, 보여 줄 이름). 단어명이 그대로 없으면 다른 이름이 같은 단어를 맨 앞에 둡니다.
+        ('감사' → '고맙다 (= 감사)')
+        """
+        term = current.strip()
+        words = await self.db.search_words(term, limit=25)
+        found = [(word, word["word_name"]) for word in words]
+        if not any(name == term for _, name in found):
+            same = await self.db.search_words_by_alias(term, limit=25)
+            ids = {int(word["word_id"]) for word in same}
+            found = [(w, f"{w['word_name']} (= {term})") for w in same] + [
+                (w, name) for w, name in found if int(w["word_id"]) not in ids
+            ]
+        return found[:25]
+
     # ── /수어퀴즈 ────────────────────────────────────────────────
     @app_commands.command(name="수어퀴즈", description="수어 동작을 보고 알맞은 단어를 골라 보세요!")
     @app_commands.checks.cooldown(1, COOLDOWN_SECONDS)
@@ -1217,6 +1357,36 @@ class SignLanguage(commands.Cog, name="수어"):
         if not await safe_defer(interaction, ephemeral=True):
             return
 
+        await self._open_quiz(interaction, review=False)
+
+    async def _open_quiz(self, interaction: discord.Interaction, *, review: bool, replace: bool = False) -> None:
+        """
+        문제 하나를 나에게만 보냅니다. 응답을 미룬(defer) 뒤에 부릅니다.
+        replace: 버튼을 누른 채점 화면을 다음 문제로 바꿉니다. (메시지가 쌓이지 않게)
+        """
+        made = await (self._make_review if review else self._make_quiz)(interaction)
+        if made is None:
+            return  # 문제를 낼 수 없는 까닭은 이미 안내했습니다
+        embed, content, view = made
+        # 사진은 처음 보낼 때 첨부 파일로 올리고, 채점 화면으로 고칠 때는 그 파일이 그대로 남습니다.
+        photo = await self.photos.attach(embed, word_images(view.answer))
+        # 디스코드가 사진 · 영상 버튼 때문에 거절(400)하면 그것만 빼고 보기 버튼은 둔 채 다시 보냅니다.
+        if replace:
+            view.message = await send_with_media_fallback(
+                replacing_photo(interaction.edit_original_response),
+                embed=embed, view=view, photo=photo, content=content,
+            )
+            return
+        # wait=True 를 줘야 메시지 객체가 돌아옵니다. (시간이 지났을 때 정답 화면으로 고치는 데 필요)
+        # 그 객체의 edit() 는 이 상호작용의 토큰을 쓰므로, 토큰 유효 15분 > QUIZ_TIMEOUT 10분이어야 합니다.
+        view.message = await send_with_media_fallback(
+            interaction.followup.send,
+            embed=embed, view=view, photo=photo, content=content, ephemeral=True, wait=True,
+        )
+
+    async def _make_quiz(
+        self, interaction: discord.Interaction
+    ) -> tuple[discord.Embed, str | None, SignQuizView] | None:
         # 30% 확률로 오답노트의 미해결 단어에서 정답을 고릅니다. (오답 복습)
         answer = await self._pick_review_answer(interaction.user.id)
         is_review = answer is not None
@@ -1226,18 +1396,15 @@ class SignLanguage(commands.Cog, name="수어"):
             playable = [w for w in pool if has_quiz_media(w)]
             if not playable:
                 await interaction.followup.send(
-                    "보여 드릴 수어 자료를 찾지 못했어요 😢 잠시 후 다시 시도해 주세요!",
-                    ephemeral=True,
+                    "보여 드릴 수어 자료를 찾지 못했어요 😢 잠시 후 다시 시도해 주세요!", ephemeral=True
                 )
-                return
+                return None
             answer = self.rng.choice(playable)
 
         choices = build_choices(answer, [], pool, self.rng)
         if len(choices) < 2:
-            await interaction.followup.send(
-                "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚", ephemeral=True
-            )
-            return
+            await interaction.followup.send(TOO_FEW_WORDS_MESSAGE, ephemeral=True)
+            return None
 
         embed, content = build_quiz_embed(
             answer,
@@ -1248,20 +1415,7 @@ class SignLanguage(commands.Cog, name="수어"):
                 f" · 보상은 하루 {MAX_DAILY_QUIZ_REWARDS}회까지"
             ),
         )
-
-        # 사진은 처음 보낼 때 첨부 파일로 올리고, 채점 화면으로 고칠 때는 그 파일이 그대로 남습니다.
-        photo = await self.photos.attach(embed, word_images(answer))
-        view = SignQuizView(self.db, interaction.user, answer, choices, embed)
-        # wait=True 를 줘야 메시지 객체가 돌아옵니다 (시간 초과 시 수정에 필요)
-        # ephemeral=True 로 보내도 채점 화면까지 계속 비공개로 유지됩니다.
-        #   - 버튼 클릭: interaction.response.edit_message() 가 같은 비공개 메시지를 고침
-        #   - 시간 초과: 여기서 받은 WebhookMessage.edit() 가 상호작용 토큰으로 같은 메시지를 고침
-        #     (토큰 유효 15분 > QUIZ_TIMEOUT 10분이라 안전)
-        # 디스코드가 사진 · 영상 버튼 때문에 거절(400)하면 그것만 빼고 보기 버튼은 둔 채 다시 보냅니다.
-        view.message = await send_with_media_fallback(
-            interaction.followup.send,
-            embed=embed, view=view, photo=photo, content=content, ephemeral=True, wait=True,
-        )
+        return embed, content, SignQuizView(self.db, interaction.user, answer, choices, embed)
 
     async def _pick_review_answer(self, user_id: int) -> Row | None:
         """
@@ -1287,7 +1441,7 @@ class SignLanguage(commands.Cog, name="수어"):
 
         user_id = interaction.user.id
         words = await self.db.get_user_wrong_words(user_id, limit=None)
-        mastered = await self.db.count_mastered_notes(user_id)
+        _, mastered = await self.db.count_notes(user_id)
 
         if not words:
             embed = discord.Embed(
@@ -1325,6 +1479,11 @@ class SignLanguage(commands.Cog, name="수어"):
         if not await safe_defer(interaction, ephemeral=True):
             return
 
+        await self._open_quiz(interaction, review=True)
+
+    async def _make_review(
+        self, interaction: discord.Interaction
+    ) -> tuple[discord.Embed, str | None, SignQuizView] | None:
         notes = await self.db.get_user_wrong_words(interaction.user.id, limit=None)
         if not notes:
             # 미해결 오답이 없으면 퀴즈를 만들지 않고 바로 안내합니다.
@@ -1333,7 +1492,7 @@ class SignLanguage(commands.Cog, name="수어"):
             )
             embed.set_footer(text="/수어퀴즈 에서 틀린 단어가 생기면 여기서 다시 풀 수 있어요 🤟")
             await interaction.followup.send(embed=embed, ephemeral=True)
-            return
+            return None
 
         playable = [w for w in notes if has_quiz_media(w)]
         if not playable:
@@ -1342,16 +1501,14 @@ class SignLanguage(commands.Cog, name="수어"):
                 "`/오답노트` 의 사전 링크로 먼저 복습해 보세요!",
                 ephemeral=True,
             )
-            return
+            return None
 
         # 많이 틀린 단어일수록 자주 나오도록 누적 오답 횟수를 가중치로 씁니다.
         answer = self.rng.choices(playable, weights=[w["wrong_count"] for w in playable], k=1)[0]
         choices = build_choices(answer, [], await self.db.get_random_words(QUIZ_POOL), self.rng)
         if len(choices) < 2:
-            await interaction.followup.send(
-                "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚", ephemeral=True
-            )
-            return
+            await interaction.followup.send(TOO_FEW_WORDS_MESSAGE, ephemeral=True)
+            return None
 
         embed, content = build_quiz_embed(
             answer,
@@ -1366,14 +1523,7 @@ class SignLanguage(commands.Cog, name="수어"):
             ),
         )
         embed.color = COLOR_NOTES
-
-        photo = await self.photos.attach(embed, word_images(answer))
-        view = ReviewQuizView(self.db, interaction.user, answer, choices, embed)
-        # /수어퀴즈 와 같은 이유로 ephemeral + wait=True (시간 초과 때 같은 비공개 메시지를 고침)
-        view.message = await send_with_media_fallback(
-            interaction.followup.send,
-            embed=embed, view=view, photo=photo, content=content, ephemeral=True, wait=True,
-        )
+        return embed, content, ReviewQuizView(self.db, interaction.user, answer, choices, embed)
 
     # ── /단어장저장 ──────────────────────────────────────────────
     @app_commands.command(
@@ -1395,13 +1545,15 @@ class SignLanguage(commands.Cog, name="수어"):
         if word is None:
             return  # 안내 메시지는 _resolve_bookmark_word 에서 보냈습니다
 
-        added = await self.db.toggle_bookmark(interaction.user.id, word["word_id"])
-        label = f"**{word['word_name']}** [{word['category']}]"
-        if added:
-            msg = f"📌 {label} 을(를) 내 단어장에 담았어요!\n`/수어단어장` 에서 모아 볼 수 있어요."
+        word_id = int(word["word_id"])
+        if await self.db.toggle_bookmark(interaction.user.id, word_id):
+            text, button = "📌 내 단어장에 담았어요", drop_button(word_id)
         else:
-            msg = f"🗑️ {label} 을(를) 내 단어장에서 뺐어요.\n다시 담으려면 `/단어장저장` 을 한 번 더 해 주세요."
-        await interaction.followup.send(msg, ephemeral=True)
+            text, button = "내 단어장에서 뺐어요", save_button(word_id, label="다시 담기")
+        await interaction.followup.send(
+            f"{text} : {word_label(word)}\n`/수어단어장` 에서 모아 볼 수 있어요.",
+            view=lasting_view([button]), ephemeral=True,
+        )
 
     async def _resolve_bookmark_word(
         self, interaction: discord.Interaction, raw: str
@@ -1409,7 +1561,7 @@ class SignLanguage(commands.Cog, name="수어"):
         """
         입력값을 단어 한 건으로 바꿉니다. 못 정하면 안내를 보내고 None 을 돌려줍니다.
           - 자동완성 후보를 고르면 '#단어ID' 가 들어옵니다. (동음이의어도 정확히 구분)
-          - 직접 친 단어명은 이름으로 찾고, 뜻이 여럿이면 후보에서 고르도록 안내합니다.
+          - 직접 친 단어명은 이름 → 다른 이름(감사 → 고맙다) 순으로 찾고, 여럿이면 후보에서 고르도록 안내합니다.
         """
         text = raw.strip()
         if not text:
@@ -1424,7 +1576,7 @@ class SignLanguage(commands.Cog, name="수어"):
                 )
             return word
 
-        words = await self.db.get_words_by_name(text)
+        words = await self.db.get_words_by_name(text) or await self.db.search_words_by_alias(text)
         if len(words) == 1:
             return words[0]
         if len(words) > 1:
@@ -1432,15 +1584,15 @@ class SignLanguage(commands.Cog, name="수어"):
                 f"• {w['word_name']} [{w['category']}] — {summarize(w['meaning'])}" for w in words[:10]
             )
             await interaction.followup.send(
-                f"**{text}** 은(는) 뜻이 다른 단어가 {len(words)}개 있어요! 🤔\n"
-                f"입력칸에 단어를 치면 뜨는 후보에서 원하는 뜻을 골라 주세요.\n{lines}",
+                f"'{text}' 에 맞는 단어가 {len(words)}개 있어요.\n"
+                f"입력칸에 단어를 치면 뜨는 후보에서 **[분야]** 를 보고 골라 주세요.\n{lines}",
                 ephemeral=True,
             )
             return None
 
         similar = await self.db.search_words(text, limit=5)
         hint = "\n비슷한 단어: " + ", ".join(f"`{w['word_name']}`" for w in similar) if similar else ""
-        await interaction.followup.send(f"`{text}` 은(는) 사전에 없는 단어예요! 🔍{hint}", ephemeral=True)
+        await interaction.followup.send(f"'{text}'{josa(text, '은', '는')} 사전에 없는 단어예요.{hint}", ephemeral=True)
         return None
 
     @bookmark_save.autocomplete("단어명")
@@ -1453,19 +1605,20 @@ class SignLanguage(commands.Cog, name="수어"):
         """
         try:
             if current.strip():
-                words, prefix = await self.db.search_words(current, limit=25), ""
+                found = await self._suggest_words(current)
             else:
-                words, prefix = (await self.db.get_user_bookmarks(interaction.user.id))[:25], "📌 "
+                saved = await self.db.get_user_bookmarks(interaction.user.id)
+                found = [(w, f"📌 {w['word_name']}") for w in saved[:25]]
         except Exception:
             log.exception("단어장 자동완성 조회 실패")
             return []
 
         return [
             app_commands.Choice(
-                name=f"{prefix}{w['word_name']} [{w['category']}] — {summarize(w['meaning'], 30)}"[:100],
+                name=f"{name} [{w['category']}] — {summarize(w['meaning'], 30)}"[:100],
                 value=f"#{w['word_id']}",
             )
-            for w in words
+            for w, name in found
         ]
 
     # ── /수어단어장 ──────────────────────────────────────────────
