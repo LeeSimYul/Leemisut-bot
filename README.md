@@ -208,7 +208,7 @@ Leemisut-bot/
 │   └── hangul.py          # 한글 조사 고르기 ('무엇'을 · '배'가)
 ├── sql/
 │   ├── schema_postgres.sql  # 클라우드 DB 테이블 생성 DDL (Supabase · Neon SQL 편집기용)
-│   └── revoke_public_api.sql  # Supabase 공개 API 권한 회수 (백업 후 관리자 승인 하에 실행)
+│   └── revoke_public_api.sql  # Supabase 공개 API 권한 회수 · 되돌리기 (2026-12-27 적용)
 ├── deploy/                # systemd 기준본: leemisut.service · leemisut-backup.service · leemisut-backup.timer
 ├── tests/                 # pytest (DB · 안전장치 · 백업 · 봇 조립) - 디스코드 · 운영 DB 에 접속하지 않음
 ├── .github/               # CI (컴파일 · ruff · pytest · pip-audit) · Dependabot
@@ -582,7 +582,7 @@ REQUIRE_DATABASE_URL=0
 - 유저의 포인트 · 출석 · 퀴즈 기록 · 단어장 · `/문장수어` 로 제출한 수어문은 `DATABASE_URL` 을 설정했다면 **운영자 본인의 클라우드 PostgreSQL**에, 설정하지 않았다면 서버 컴퓨터의 `data/` 폴더 SQLite DB에 저장됩니다. 어느 쪽이든 제3자에게 전송되지 않습니다.
 - `data/` · `backups/` 폴더와 `*.db` · `*.db-wal` · `*.db-shm` 파일, `.env` 는 `.gitignore` 로 GitHub에 올라가지 않도록 막혀 있습니다. 백업 덤프는 소유자만 읽을 수 있게(600) 저장합니다.
 - 봇은 슬래시 명령어만 쓰므로 **메시지 내용 · 멤버 목록 같은 특권 인텐트를 요청하지 않습니다.** 관리자 명령어는 일반 멤버에게 보이지 않고, 실행할 때마다 서버 관리자 권한과 `ADMIN_USER_IDS` 를 함께 확인합니다.
-- 봇은 Supabase 의 공개 API(REST · GraphQL)를 쓰지 않습니다. 공개 키로 테이블에 접근하지 못하도록 권한을 회수하는 SQL 을 `sql/revoke_public_api.sql` 에 준비해 두었습니다. (백업 후 운영자 승인 하에 실행)
+- 봇은 Supabase 의 공개 API(REST · GraphQL)를 쓰지 않습니다. 모든 테이블에 RLS 를 켜고, 공개 키(`anon` · `authenticated`)의 테이블 권한도 회수해 두었습니다. (2026-12-27 적용 · 되돌리기는 `sql/revoke_public_api.sql`)
 - `DATABASE_URL` 에는 DB 전체 권한 비밀번호가 들어 있으므로 `.env` 안에만 두고, 화면 공유 · 이슈 · 로그에 노출되지 않도록 주의해 주세요.
 - 운영 서버(VM)의 `.env` 는 그 서버에만 있습니다. 서버를 폐기할 때는 `.env` 부터 지우고, 토큰이 노출됐다고 판단되면 디스코드 개발자 포털에서 **토큰을 재발급**해 주세요.
 - 개인정보 처리 방침은 위 [이미숫 가이드라인(Notion)](#-이미숫-가이드라인notion)의 개인정보 보호 정책을 참고해 주세요.

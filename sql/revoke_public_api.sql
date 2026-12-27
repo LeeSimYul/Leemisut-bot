@@ -1,5 +1,5 @@
 -- ============================================================================
--- Supabase 공개 API(anon · authenticated) 권한 회수  ⚠️ 아직 실행하지 않았습니다
+-- Supabase 공개 API(anon · authenticated) 권한 회수  ✅ 2026-12-27 운영 DB 에 적용 (revoke_public_api_privileges)
 -- ============================================================================
 -- 왜?  봇은 DATABASE_URL(postgres 계정)로만 DB 에 접속하고, Supabase 의 REST/GraphQL API 는
 --      쓰지 않습니다. 그런데 public 스키마의 테이블은 기본으로 anon · authenticated 역할에도
