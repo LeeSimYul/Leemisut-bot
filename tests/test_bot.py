@@ -43,9 +43,12 @@ async def test_mentions_and_foreign_commands_stay_quiet(caplog: pytest.LogCaptur
     assert [record.levelname for record in caplog.records] == ["INFO"] and "help" in caplog.text
     interaction.response.send_message.assert_not_called()
 
-    caplog.clear()
-    await bot.tree.on_error(interaction, app_commands.AppCommandError("진짜 오류"))
-    assert "ERROR" in [record.levelname for record in caplog.records]
+    # 진짜 오류 · 우리 Cog 가 로드되지 않아 없는 명령어는 그대로 오류로 남깁니다
+    for failed, error in (([], app_commands.AppCommandError("x")), (["cogs.x"], app_commands.CommandNotFound("수어퀴즈", []))):
+        caplog.clear()
+        bot.failed_cogs = failed
+        await bot.tree.on_error(interaction, error)
+        assert "ERROR" in [record.levelname for record in caplog.records]
 
 
 async def test_sync_is_skipped_when_a_cog_failed(monkeypatch: pytest.MonkeyPatch) -> None:

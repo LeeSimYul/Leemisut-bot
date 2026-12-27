@@ -95,7 +95,8 @@ class ImisutTree(app_commands.CommandTree):
         같은 봇 계정을 MEE6(봇 꾸미기) 같은 다른 서비스와 함께 쓰면 그쪽 명령어(/help 등)도 이 봇에 옵니다.
         그 서비스가 대답하므로 여기서는 응답하지 않습니다.
         """
-        if isinstance(error, app_commands.CommandNotFound):
+        # Cog 가 로드되지 않았다면 우리 명령어일 수 있으므로 오류로 남깁니다.
+        if isinstance(error, app_commands.CommandNotFound) and not getattr(self.client, "failed_cogs", None):
             log.info("다른 서비스의 명령어라 넘어갑니다: /%s", error.name)
             return
         await super().on_error(interaction, error)

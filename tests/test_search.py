@@ -79,5 +79,7 @@ async def test_no_result_removes_the_public_placeholder(db) -> None:
 
 
 async def test_deleted_word_number_is_explained(db) -> None:
-    sent = last((await search(make_cog(db), "#999999")).followup.send)
+    interaction = await search(make_cog(db), "#999999")
+    interaction.delete_original_response.assert_awaited_once()
+    sent = last(interaction.followup.send)
     assert "사전에 없어요" in sent["content"] and sent["ephemeral"] is True

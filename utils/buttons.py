@@ -52,11 +52,19 @@ class SignButton(discord.ui.DynamicItem[discord.ui.Button], template=rf"{PREFIX}
             await run_safely(interaction, f"버튼({self.action})", cog.on_button(interaction, self.action, self.word_id))
 
 
+class LastingButton(discord.ui.Button[Any]):
+    """뷰에 넣는 공용 버튼. 누르면 SignButton 이 처리하므로 뷰 쪽에서는 못 본 척합니다."""
+
+    async def interaction_check(self, interaction: discord.Interaction, /) -> bool:
+        # 여기서 True 면 누를 때마다 화면이 닫히는 시각이 밀려, 닫을 때 쓰는 토큰(15분)이 먼저 만료됩니다.
+        return False
+
+
 def _button(
     action: str, label: str, *, word_id: int = 0, emoji: str | None = None, primary: bool = False, row: int | None = None
 ) -> discord.ui.Button:
     style = discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary
-    return discord.ui.Button(
+    return LastingButton(
         label=label[:80], emoji=emoji, style=style, custom_id=f"{PREFIX}:{action}:{word_id}", row=row
     )
 

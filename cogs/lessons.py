@@ -405,6 +405,7 @@ class LessonQuizView(discord.ui.View):
         self.index = 0
         self.correct = 0
         self.unsaved = 0
+        self.noted = 0  # 이번에 틀려서 오답노트에 담은 수
         self.choices: dict[int, Row] = {}  # 지금 문제의 보기
         self.phase = "ask"     # ask(고르는 중) → scored(채점함) → loading(다음 문제 준비) → ask
         self.embed = discord.Embed()
@@ -467,6 +468,7 @@ class LessonQuizView(discord.ui.View):
         result = await self.cog.record_answer(self, word, is_correct)
         self.correct += is_correct
         self.unsaved += result is None
+        self.noted += result is not None and result.recorded and not is_correct
 
         if is_correct:
             self.embed.title = f"🎉 정답이에요! — {word_label(word)}"
@@ -504,8 +506,8 @@ class LessonQuizView(discord.ui.View):
             self.add_item(following)
         else:
             self.embed.add_field(name="🏁 복습 끝!", value=self._summary(result), inline=False)
-            if self.correct <= self.index:  # 이번에 틀린 단어가 있으면 바로 이어서 복습할 수 있게
-                self.add_item(review_button("틀린 단어 다시 풀기", new_message=True, primary=True, row=3))
+            if self.noted:  # 이번에 틀린 단어가 있으면 이어서 복습할 수 있게 (문제는 오답노트 전체에서 나옵니다)
+                self.add_item(review_button("오답노트 복습하기", new_message=True, primary=True, row=3))
             self.stop()
         try:
             await send_with_media_fallback(interaction.edit_original_response, embed=self.embed, view=self)

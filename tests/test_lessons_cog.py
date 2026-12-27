@@ -358,7 +358,7 @@ async def test_solving_everything_rewards_and_updates_the_post(db, words) -> Non
 
 
 async def test_result_buttons_lead_on_without_changing_the_result(db, words) -> None:
-    """채점 화면: 단어장 담기 · 내가 고른 수어 보기 → 끝나면 [틀린 단어 다시 풀기] 는 새 메시지로."""
+    """채점 화면: 단어장 담기 · 내가 고른 수어 보기 → 끝나면 [오답노트 복습하기] 는 새 메시지로."""
     await db.backend.execute("UPDATE sign_words SET video_url = 'https://example.com/' || word_id || '.mp4'")
     ids = list(words.values())[:2]
     view = await open_quiz(make_cog(db), await make_review(db, ids))
@@ -373,6 +373,15 @@ async def test_result_buttons_lead_on_without_changing_the_result(db, words) -> 
     assert custom_ids(view) == []
     await solve(view)
     assert custom_ids(view) == [f"sign:save:{view.questions[1]['word_id']}", "sign:start:0"]
+
+
+async def test_unsaved_wrong_answer_does_not_offer_a_review(db, words, monkeypatch) -> None:
+    """저장하지 못한 오답은 오답노트에 없으므로, 눌러도 '틀린 단어가 없어요' 가 나올 버튼을 붙이지 않습니다."""
+    ids = list(words.values())[:1]
+    view = await open_quiz(make_cog(db), await make_review(db, ids))
+    monkeypatch.setattr(db, "record_lesson_answer", AsyncMock(side_effect=OSError("DB 끊김")))
+    await solve(view, right=False)
+    assert "sign:start:0" not in custom_ids(view)
 
 
 async def test_perfect_lesson_has_nothing_to_review_again(db, words) -> None:

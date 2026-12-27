@@ -59,6 +59,7 @@ import logging
 import random
 import re
 import time
+import weakref
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -942,6 +943,8 @@ class SignLanguage(commands.Cog, name="수어"):
         # 국립국어원 사진 서버는 http(80번)가 닫혀 있고 https(443번)만 열려 있어 https 로 받습니다.
         # (DB 주소 · 디스크 캐시 파일 이름은 원래 http 주소 그대로라 이미 옮겨 둔 캐시도 그대로 씁니다)
         self.photos = PhotoFetcher(https_download=True)
+        # 버튼으로 바꿔 띄운 문제 (메시지 ID → 문제). 풀고 있는 문제가 늦게 온 연타로 바뀌지 않게 봅니다.
+        self._questions: weakref.WeakValueDictionary[int, SignQuizView] = weakref.WeakValueDictionary()
         self._opening: set[int] = set()  # 버튼으로 문제를 여는 중인 유저 (연타하면 문제가 두 개 열리지 않게)
 
     async def cog_load(self) -> None:
@@ -1026,7 +1029,8 @@ class SignLanguage(commands.Cog, name="수어"):
 
     async def _open_from_button(self, interaction: discord.Interaction, *, review: bool, replace: bool) -> None:
         user_id = interaction.user.id
-        if user_id in self._opening:
+        shown = self._questions.get(interaction.message.id) if replace and interaction.message else None
+        if user_id in self._opening or (shown is not None and not shown.is_finished()):
             await interaction.response.defer()
             return
         self._opening.add(user_id)
@@ -1397,6 +1401,7 @@ class SignLanguage(commands.Cog, name="수어"):
                 replacing_photo(interaction.edit_original_response),
                 embed=embed, view=view, photo=photo, content=content,
             )
+            self._questions[view.message.id] = view
             return
         # wait=True 를 줘야 메시지 객체가 돌아옵니다. (시간이 지났을 때 정답 화면으로 고치는 데 필요)
         # 그 객체의 edit() 는 이 상호작용의 토큰을 쓰므로, 토큰 유효 15분 > QUIZ_TIMEOUT 10분이어야 합니다.

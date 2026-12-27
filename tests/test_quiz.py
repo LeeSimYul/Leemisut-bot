@@ -83,6 +83,14 @@ async def test_running_out_of_time_shows_the_answer_without_recording(db, comman
     assert len(await db.backend.fetch_all("SELECT 1 FROM quiz_logs")) == 1
 
 
+def test_choices_use_lesson_words_before_dictionary_words() -> None:
+    lesson = [word(n, f"수업{n}") for n in range(1, 6)]
+    fillers = [word(n, f"사전{n}") for n in range(90, 95)]
+    for seed in range(20):
+        choices = build_choices(lesson[0], lesson, fillers, random.Random(seed))
+        assert len(choices) == 4 and max(int(c["word_id"]) for c in choices) <= 5
+
+
 # ── 어느 퀴즈에서든 맞히면 오답노트에서 해결됩니다 ───────────────
 async def open_notes(db, user_id: int = ME) -> set[int]:
     return {int(row["word_id"]) for row in await db.get_user_wrong_words(user_id, limit=None)}

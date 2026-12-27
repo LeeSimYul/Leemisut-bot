@@ -37,7 +37,7 @@ database.py
     → quiz_type 은 'normal'(/수어퀴즈) · 'review'(/복습퀴즈). 정답 기록 수를 종류별로 세어
       각각의 '오늘 받은 보상 횟수'(일일 상한선)를 판단합니다.
 ■ user_quiz_notes 오답노트 (id, user_id, word_id, wrong_count, is_mastered, last_wrong_at, mastered_at)
-    → UNIQUE(user_id, word_id). 틀리면 담기고(횟수 누적), /복습퀴즈 로 맞히면 해결(is_mastered=1).
+    → UNIQUE(user_id, word_id). 틀리면 담기고(횟수 누적), 어느 퀴즈에서든 맞히면 해결(is_mastered=1).
 ■ user_bookmarks 나만의 단어장   (user_id, word_id, created_at)  UNIQUE(user_id, word_id)
     → 기록 · 오답노트 · 단어장 모두 sign_words 와 JOIN 해서 읽으므로 삭제된 단어는 자동으로 빠집니다.
     → 외래 키(FOREIGN KEY)는 일부러 걸지 않았습니다. 단어를 지워도 퀴즈 기록은 이력으로 남겨야 합니다.
@@ -210,7 +210,7 @@ SQLITE_SCHEMA: tuple[str, ...] = (
         UNIQUE(user_id, word_id)
     )
     """,
-    # 오답노트. 틀린 단어가 자동으로 쌓이고, /복습퀴즈 로 맞히면 해결(is_mastered=1)됩니다.
+    # 오답노트. 틀린 단어가 자동으로 쌓이고, 어느 퀴즈에서든 맞히면 해결(is_mastered=1)됩니다.
     # UNIQUE(user_id, word_id) 가 같은 단어 중복 저장을 막아, 틀릴 때마다 wrong_count 만 늘어납니다.
     # 다른 기록 테이블처럼 외래 키 없이 sign_words 와 JOIN 해서 읽습니다. users 와도 묶지 않는 이유는
     # users 행이 보상을 받을 때만 생기기 때문입니다. (오답만 낸 유저도 담을 수 있어야 합니다)
@@ -220,7 +220,7 @@ SQLITE_SCHEMA: tuple[str, ...] = (
         user_id       INTEGER NOT NULL,              -- 디스코드 유저 ID
         word_id       INTEGER NOT NULL,              -- sign_words.word_id
         wrong_count   INTEGER NOT NULL DEFAULT 1,    -- 누적 오답 횟수
-        is_mastered   INTEGER NOT NULL DEFAULT 0,    -- 1 = /복습퀴즈 로 해결
+        is_mastered   INTEGER NOT NULL DEFAULT 0,    -- 1 = 다시 맞혀 해결
         last_wrong_at TEXT    NOT NULL,              -- 마지막으로 틀린 시각 (ISO 8601, UTC)
         mastered_at   TEXT,                          -- 해결한 시각 (다시 틀리면 NULL)
         UNIQUE(user_id, word_id)

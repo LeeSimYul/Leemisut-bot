@@ -18,7 +18,7 @@ from cogs.sign_language import (
     word_card_view,
 )
 from quiz_helpers import ME, add_word, answer, ask, click, custom_ids, labels, last, make_cog, press
-from utils.buttons import SignButton
+from utils.buttons import SignButton, lasting_view, save_button
 
 
 async def first_word(db) -> dict:
@@ -151,7 +151,7 @@ async def test_double_press_opens_one_question(db) -> None:
     first, second = click(), click()
     running = asyncio.create_task(press(cog, "sign:quiz:0", first))
     await asyncio.sleep(0)
-    await press(cog, "sign:quiz:0", second)
+    await asyncio.wait_for(press(cog, "sign:quiz:0", second), 5)  # 막지 못하면 여기서 기다리다 실패합니다
     ready.set()
     await running
     first.edit_original_response.assert_awaited_once()
@@ -197,6 +197,59 @@ async def test_notes_list_starts_a_review_in_a_new_message(db) -> None:
     await view.on_timeout()  # 메뉴는 잠겨도 [복습 시작] 은 계속 눌립니다
     state = {getattr(i, "custom_id", ""): i.disabled for i in view.children}
     assert state.pop("sign:start:0") is False and all(state.values())
+
+
+async def test_late_double_click_leaves_the_open_question_alone(db) -> None:
+    """늦게 온 연타가 풀고 있는 문제를 바꾸면, 바뀐 문제의 10분이 끝날 때 새 문제를 정답 화면으로 덮어씁니다."""
+    cog = make_cog(db)
+    shared = MagicMock(id=77, edit=AsyncMock())
+
+    async def replace() -> MagicMock:
+        interaction = click(message=shared)
+        interaction.edit_original_response = AsyncMock(return_value=shared)
+        return await press(cog, "sign:quiz:0", interaction)
+
+    view = last((await replace()).edit_original_response)["view"]
+    again = await replace()
+    again.response.defer.assert_awaited_once_with()
+    again.edit_original_response.assert_not_awaited()
+    assert not view.is_finished()
+    await answer(view, True)  # 답한 뒤에는 다음 문제로 넘어갑니다
+    (await replace()).edit_original_response.assert_awaited_once()
+
+
+async def test_shared_button_does_not_extend_the_screen_it_sits_on(db) -> None:
+    """누를 때마다 화면이 닫히는 시각이 밀리면, 닫을 때 쓰는 토큰(15분)이 먼저 만료됩니다."""
+    word = await first_word(db)
+    card = SearchCardView(make_cog(db), word, [word], "다른 단어")
+    item = next(item for item in card.children if (getattr(item, "custom_id", None) or "").startswith("sign:"))
+    assert await item.interaction_check(click()) is False
+
+
+async def test_shared_buttons_are_registered_with_the_bot(db) -> None:
+    bot = MagicMock()
+    cog = SignLanguage(bot, db)
+    cog.prefetch_daily_photos = MagicMock()
+    await cog.cog_load()
+    bot.add_dynamic_items.assert_called_once_with(SignButton)
+    await cog.cog_unload()
+    bot.remove_dynamic_items.assert_called_once_with(SignButton)
+
+
+@pytest.mark.parametrize("command", ["sign_quiz", "review_quiz", "wrong_notes", "bookmark_list"])
+async def test_learning_screens_are_private(db, command: str) -> None:
+    word_id = int((await first_word(db))["word_id"])
+    await db.record_quiz_wrong(ME, word_id)
+    await db.add_bookmark(ME, word_id)
+    interaction = click()
+    await getattr(SignLanguage, command).callback(make_cog(db), interaction)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+    assert last(interaction.followup.send)["ephemeral"] is True
+
+
+async def test_sent_cards_do_not_pile_up_in_memory() -> None:
+    """시간 제한이 없는 뷰는 멈춰 둬야 합니다. 아니면 카드를 보낼 때마다 봇 메모리에 계속 남습니다."""
+    assert lasting_view([save_button(1)]).is_finished()
 
 
 # ── 버튼 등록이 지워지지 않아야 합니다 ──────────────────────────
