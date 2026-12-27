@@ -10,9 +10,9 @@ cogs/sentences.py
      [✍️ 내 수어문 작성하기]  모달 창에 수어 어순을 적어 제출 → 카드에서 열린 공개 스레드에 올라갑니다.
                                그날(KST) 첫 제출이면 포인트 · 경험치를 줍니다. (utils/rewards.py)
                                제출한 사람에게는 참고 예시를 나란히 보여 주고, 수어문에서 찾은 사전 단어를
-                               '🔎 내가 쓴 단어 수형 확인하기' 메뉴로 열어 볼 수 있게 합니다. (utils/word_index.py)
+                               '🔎 내가 쓴 단어 수어 그림 보기' 메뉴로 열어 볼 수 있게 합니다. (utils/word_index.py)
      [💡 참고용 예시 어순 보기]  참고 예시 수어문(글로스)과 표현 팁을 누른 사람에게만 보여 줍니다.
-     [📚 관련 단어 수형 보기]  (선택 메뉴) 고른 단어의 수형 삽화 · 설명 카드를 누른 사람에게만 보여 줍니다.
+     [📚 관련 단어 수어 그림 보기]  (선택 메뉴) 고른 단어의 수어 그림 · 설명 카드를 누른 사람에게만 보여 줍니다.
                                단어 카드는 cogs/sign_language.py 의 send_word_card 로 그립니다.
   3. 다른 학생들도 스레드에 자유롭게 댓글을 달며 토론합니다. 스레드 첫 메시지가 토론 화두를 던집니다.
 
@@ -52,8 +52,9 @@ from discord import app_commands
 from discord.ext import commands
 
 from database import Database, Row
+from utils.buttons import close_controls
 from utils.interactions import ERROR_MESSAGE, run_safely, send_error, send_private
-from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS
+from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS, reward_text
 from utils.sentence_seed import SEED_SENTENCES
 from utils.word_index import WordIndex, WordMatch
 
@@ -98,7 +99,7 @@ GUIDE_TEXT = (  # 두 줄 구조: 어순 · 표정 안내 한 줄 + 격려 한 �
 )
 CARD_FOOTER = (
     "💬 [내 수어문 작성하기]를 눌러 스레드 토론에 참여해 보세요! "
-    f"(첫 참여 시 +{SENTENCE_EXP} EXP / +{SENTENCE_POINTS}P) · 문장 #{{id}}"
+    f"(오늘 첫 참여 {reward_text(SENTENCE_POINTS, SENTENCE_EXP)}) · 문장 #{{id}}"
 )
 GLOSS_FOOTER = (
     "💡 수어는 상황과 맥락, 상대방과의 위치에 따라 다양한 표현이 존중되는 언어예요. "
@@ -109,7 +110,7 @@ GLOSS_FOOTER = (
 DISCUSSION_OPENING = (
     "💬 **수어 토론방**이 열렸어요! 정답을 맞히는 곳이 아니라 서로의 표현을 나누는 곳이에요.\n"
     "🤔 이 문장에서 어떤 단어를 가장 먼저 보여 주면 좋을까요? "
-    "표정(비수지 신호)이나 손동작 크기로 강조하는 방법도 함께 댓글로 이야기해 보세요 🤟"
+    "표정 · 고개 · 손동작 크기로 강조하는 방법도 함께 댓글로 이야기해 보세요."
 )
 DISCUSSION_CLOSING = "카드의 **[✍️ 내 수어문 작성하기]** 로 내 어순을 올리거나, 여기에 바로 댓글을 남겨도 좋아요."
 QUESTION_WORDS = ("무엇", "어디", "누구", "언제", "왜", "어떻게", "몇", "얼마")
@@ -229,7 +230,7 @@ def build_sentence_embed(
     if sentence["source"]:
         meta.append(sentence["source"])
     embed = discord.Embed(
-        title="🤟 문장 수어 도전!",
+        title="💬 문장 수어 도전!",
         description=(
             f"> ### {sentence['korean_text']}\n"
             + " · ".join(m for m in meta if m)
@@ -251,10 +252,10 @@ def build_gloss_embed(sentence: Row, *, mine: str = "") -> discord.Embed:
     )
     if mine:
         embed.add_field(name="✍️ 내 수어문", value=safe_text(mine), inline=False)
-    embed.add_field(name="🤟 하나의 참고 예시 (글로스)", value=format_gloss(sentence["ksl_gloss"]), inline=False)
+    embed.add_field(name="📝 수어 순서로 적은 예시", value=format_gloss(sentence["ksl_gloss"]), inline=False)
     if sentence["translation_tip"]:
         embed.add_field(
-            name="🙂 표현 팁 · 비수지 신호", value=truncate(sentence["translation_tip"], 1024), inline=False
+            name="🙂 표현 팁 · 표정과 몸짓", value=truncate(sentence["translation_tip"], 1024), inline=False
         )
     embed.set_footer(text=GLOSS_FOOTER)
     return embed
@@ -336,13 +337,13 @@ class GlossButton(discord.ui.DynamicItem[discord.ui.Button], template=r"sentence
 
 
 class WordSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"sentence:word:(?P<id>\d+)"):
-    """[📚 관련 단어 수형 보기] 메뉴 → 고른 단어 카드를 나에게만"""
+    """[📚 관련 단어 수어 그림 보기] 메뉴 → 고른 단어 카드를 나에게만"""
 
     def __init__(self, sentence_id: int, options: list[discord.SelectOption]) -> None:
         super().__init__(
             discord.ui.Select(
                 custom_id=f"sentence:word:{sentence_id}",
-                placeholder="📚 관련 단어 수형 보기 (나에게만 보여요)",
+                placeholder="📚 관련 단어 수어 그림 보기 (나에게만 보여요)",
                 options=options,
                 row=1,
             )
@@ -415,8 +416,8 @@ class SubmissionModal(discord.ui.Modal):
 
 class MyWordsView(discord.ui.View):
     """
-    제출 완료 메시지(나에게만)의 '🔎 내가 쓴 단어 수형 확인하기' 메뉴.
-    고르면 그 단어의 수형 삽화 카드가 나에게만 열립니다. MY_WORDS_TIMEOUT 뒤 메뉴를 거둡니다.
+    제출 완료 메시지(나에게만)의 '🔎 내가 쓴 단어 수어 그림 보기' 메뉴.
+    고르면 그 단어의 수어 그림 카드가 나에게만 열립니다. MY_WORDS_TIMEOUT 뒤 메뉴가 잠깁니다.
     """
 
     def __init__(self, cog: Sentences, matches: list[WordMatch], words: dict[int, Row]) -> None:
@@ -424,8 +425,9 @@ class MyWordsView(discord.ui.View):
         self.cog = cog
         self.matches = {m.word_id: m for m in matches}
         self.message: discord.WebhookMessage | None = None
+        self._last_interaction: discord.Interaction | None = None
         self.select: discord.ui.Select[MyWordsView] = discord.ui.Select(
-            placeholder="🔎 내가 쓴 단어 수형 확인하기",
+            placeholder="🔎 내가 쓴 단어 수어 그림 보기",
             options=[
                 discord.SelectOption(
                     label=truncate(m.label, 100),
@@ -442,12 +444,16 @@ class MyWordsView(discord.ui.View):
     async def _on_select(self, interaction: discord.Interaction) -> None:
         match = self.matches.get(int(self.select.values[0]))
         if match is not None:
+            self._last_interaction = interaction  # 닫을 때 가장 최근 토큰을 씁니다 (처음 토큰은 15분이면 만료)
             await run_safely(interaction, "문장 수어 내가 쓴 단어", self.cog.show_my_word(interaction, match, self))
 
     async def on_timeout(self) -> None:
-        if self.message is not None:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=None)
+        close_controls(self)
+        with contextlib.suppress(discord.HTTPException):
+            if self._last_interaction is not None:
+                await self._last_interaction.edit_original_response(view=self)
+            elif self.message is not None:
+                await self.message.edit(view=self)
 
 
 # ── Cog ─────────────────────────────────────────────────────────
@@ -604,7 +610,7 @@ class Sentences(commands.Cog, name=COG_NAME):
         word = await self.db.get_word_by_id(word_id)
         if word is None:
             await interaction.followup.send(
-                "이 단어는 사전에서 찾을 수 없어요 🥲 (사전이 새로 동기화됐을 수 있어요)", ephemeral=True
+                "이 단어는 지금 사전에 없어요. `/수어검색` 으로 다시 찾아 주세요.", ephemeral=True
             )
             return
 
@@ -612,13 +618,13 @@ class Sentences(commands.Cog, name=COG_NAME):
         await self._send_word_card(
             interaction, word,
             title=f"📚 관련 단어 : {word['word_name']} [{word['category']}]",
-            footer=f"「{truncate(sentence['korean_text'], 40)}」의 관련 단어예요 🤟" if sentence else "",
+            footer=f"「{truncate(sentence['korean_text'], 40)}」의 관련 단어예요" if sentence else "",
         )
 
     async def _send_word_card(
         self, interaction: discord.Interaction, word: Row, *, title: str, footer: str
     ) -> None:
-        """수어 Cog 의 단어 카드(수형 삽화 · 설명 · 링크)를 나에게만 보냅니다. (응답을 미룬 뒤에 부름)"""
+        """수어 Cog 의 단어 카드(수어 그림 · 설명 · 링크)를 나에게만 보냅니다. (응답을 미룬 뒤에 부름)"""
         sign_cog = self.bot.get_cog(SIGN_COG_NAME)
         send_word_card = getattr(sign_cog, "send_word_card", None)
         if send_word_card is not None:
@@ -674,11 +680,11 @@ class Sentences(commands.Cog, name=COG_NAME):
         lines = []
         if rewarded and user is not None:
             lines.append(
-                f"🎉 **참여 완료!** 오늘의 문장 수어 보너스 **+{SENTENCE_EXP} EXP · +{SENTENCE_POINTS} 포인트** "
-                f"(현재 {user['points']}점 · {user['exp']}exp)"
+                f"🎉 **참여 완료!** 오늘의 문장 수어 보상 {reward_text(SENTENCE_POINTS, SENTENCE_EXP, bold=True)}\n"
+                f"현재 포인트 {user['points']} · 경험치 {user['exp']}"
             )
         else:
-            lines.append("✅ **수어문을 등록했어요!** 오늘 참여 보너스는 이미 받았어요. 내일 또 도전해 주세요 🌙")
+            lines.append("✅ **수어문을 등록했어요!** 오늘 참여 보상은 이미 받았어요. 내일 또 도전해 주세요.")
         if posted is not None:
             lines.append(f"💬 [토론 스레드에서 보기]({posted.jump_url}) · 다른 분들의 수어문에도 의견을 남겨 보세요!")
         else:
@@ -716,7 +722,7 @@ class Sentences(commands.Cog, name=COG_NAME):
             return None
         lines.append(
             f"🔎 내 수어문에서 사전 단어 **{len(matches)}개**를 찾았어요. "
-            "아래 메뉴에서 수형 삽화를 확인해 보세요!" + missing_text
+            "아래 메뉴에서 수어 그림을 확인해 보세요!" + missing_text
         )
         return MyWordsView(self, matches, words)
 
@@ -725,12 +731,12 @@ class Sentences(commands.Cog, name=COG_NAME):
         await interaction.response.edit_message(view=view)
         word = await self.db.get_word_by_id(match.word_id)
         if word is None:
-            await interaction.followup.send("이 단어는 사전에서 찾을 수 없어요 🥲", ephemeral=True)
+            await interaction.followup.send("이 단어는 지금 사전에 없어요. `/수어검색` 으로 다시 찾아 주세요.", ephemeral=True)
             return
         await self._send_word_card(
             interaction, word,
             title=f"🔎 내가 쓴 단어 : {match.label} [{word['category']}]",
-            footer="내 수어문에서 찾은 단어예요. 다른 수형도 자유롭게 나눠 주세요 🤟",
+            footer="내 수어문에서 찾은 단어예요. 다른 표현도 자유롭게 나눠 주세요.",
         )
 
     def _remember_submit(self, user_id: int) -> None:

@@ -347,7 +347,7 @@ class Admin(commands.Cog, name="관리"):
         before = await self.db.count_words()
         progress_embed = discord.Embed(
             title="⏳ 전체 수어 자료를 가져오는 중…",
-            description="잠시만 기다려 주세요! 조교가 열심히 받아 오고 있어요 🤟",
+            description="잠시만 기다려 주세요! 조교가 열심히 받아 오고 있어요",
             color=COLOR_PROGRESS,
         )
         message = await interaction.followup.send(embed=progress_embed, ephemeral=True, wait=True)

@@ -359,6 +359,7 @@ async def test_solving_everything_rewards_and_updates_the_post(db, words) -> Non
 
 async def test_result_buttons_lead_on_without_changing_the_result(db, words) -> None:
     """채점 화면: 단어장 담기 · 내가 고른 수어 보기 → 끝나면 [틀린 단어 다시 풀기] 는 새 메시지로."""
+    await db.backend.execute("UPDATE sign_words SET video_url = 'https://example.com/' || word_id || '.mp4'")
     ids = list(words.values())[:2]
     view = await open_quiz(make_cog(db), await make_review(db, ids))
     assert custom_ids(view) == []  # 푸는 동안에는 정답 번호가 드러나는 버튼이 없습니다

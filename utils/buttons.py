@@ -22,6 +22,8 @@ from utils.interactions import run_safely
 SIGN_COG_NAME = "수어"
 PREFIX = "sign"
 
+CLOSED_TEXT = "⌛ 시간이 지나 닫혔어요"
+
 SAVE = "save"      # 단어장에 담기
 DROP = "drop"      # 단어장에서 빼기
 SHOW = "show"      # 내가 고른 단어의 수어 보기
@@ -84,6 +86,16 @@ def review_button(
 def is_lasting(item: discord.ui.Item[Any]) -> bool:
     """화면이 닫힌 뒤에도 눌리는 버튼인지. (시간이 지나 메뉴를 잠글 때 이 버튼은 남깁니다)"""
     return isinstance(item, discord.ui.Button) and (item.custom_id or "").startswith(f"{PREFIX}:")
+
+
+def close_controls(view: discord.ui.View) -> None:
+    """시간이 지난 화면의 메뉴 · 버튼을 잠그고 까닭을 적습니다. 링크와 공용 버튼은 계속 눌리게 둡니다."""
+    for item in view.children:
+        if isinstance(item, discord.ui.Select):
+            item.disabled = True
+            item.placeholder = f"{CLOSED_TEXT}. 다시 열어 주세요."
+        elif isinstance(item, discord.ui.Button) and not item.url and not is_lasting(item):
+            item.disabled = True
 
 
 def lasting_view(items: Iterable[discord.ui.Item[Any]]) -> discord.ui.View:

@@ -93,6 +93,7 @@ async def test_open_question_has_no_button_that_gives_the_answer_away(db, comman
 
 
 async def test_wrong_answer_offers_compare_save_next_and_review(db) -> None:
+    await db.backend.execute("UPDATE sign_words SET video_url = 'https://example.com/' || word_id || '.mp4'")
     cog = make_cog(db)
     view = await ask(cog)
     right = int(view.answer["word_id"])

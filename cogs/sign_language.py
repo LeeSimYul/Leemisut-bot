@@ -78,6 +78,7 @@ from utils.buttons import (
     SHOW,
     START,
     SignButton,
+    close_controls,
     compare_button,
     drop_button,
     lasting_view,
@@ -106,6 +107,7 @@ from utils.rewards import (
     REVIEW_REWARD_POINTS,
     REWARD_EXP,
     REWARD_POINTS,
+    reward_text,
 )
 from utils.word_card import (
     add_full_text_field,
@@ -130,7 +132,6 @@ SEARCH_VIEW_TIMEOUT = 300.0   # 초 - /수어검색 메뉴가 잠기기까지 (�
 SLDICT_SEARCH_URL = "https://sldict.korean.go.kr/front/search/searchAllList.do?searchKeyword={keyword}"
 BOOKMARK_PAGE_SIZE = 5  # /수어단어장 한 페이지에 보여 줄 건수
 NOTES_PAGE_SIZE = 5     # /오답노트 한 페이지에 보여 줄 건수
-NOTES_PAGINATOR_TIMEOUT = 180.0  # 초 - /오답노트 페이지 버튼이 잠기기까지 (마지막 조작 기준)
 
 # /오늘의수어 사진 미리 받기: 자정 직후(날짜가 확실히 바뀐 뒤)와 봇이 켜질 때
 PREFETCH_TIME = dtime(hour=0, minute=0, second=30, tzinfo=KST)
@@ -140,7 +141,6 @@ PREFETCH_MAX_USERS = 500    # 한 번에 미리 받을 최대 유저 수
 # 오답 복습: /수어퀴즈 에서 이 확률로 오답노트의 미해결 단어를 정답으로 냅니다.
 REVIEW_PROBABILITY = 0.3
 REVIEW_NOTICE = "📒 틀린 단어는 오답노트에 담겨요. `/복습퀴즈` 로 다시 도전해 보세요!"
-NOTES_EMPTY_MESSAGE = "현재 등록된 오답이 없습니다! 모든 수어 단어를 완벽히 마스터하셨네요 🎉"
 MISSING_WORD_MESSAGE = "이 단어는 지금 사전에 없어요. `/수어검색` 으로 다시 찾아 주세요."
 TOO_FEW_WORDS_MESSAGE = "퀴즈를 내려면 단어가 최소 2개는 있어야 해요! 📚"
 SAVE_FAILED_NOTICE = (
@@ -218,6 +218,25 @@ def word_label(word: Row) -> str:
     return f"**{word['word_name']}** [{word['category']}]"
 
 
+def preview_line(label: str, word: Row, content: str | None) -> str:
+    """
+    공개 카드 위의 짧은 한 줄. ('📅 오늘의 수어 : 고맙다 [감정]')
+    카드(임베드)만 있는 메시지는 답장 미리보기 · 알림에 무엇인지 나오지 않아서 붙입니다. (회원 이름은 넣지 않습니다)
+    """
+    line = f"{label} : {word['word_name']} [{word['category']}]"
+    return f"{line}\n{content}" if content else line
+
+
+def empty_notes_card(mastered: int) -> tuple[discord.Embed, discord.ui.View]:
+    """오답노트가 비었을 때. 아직 틀린 적이 없는 것과 모두 해결한 것을 구분합니다."""
+    if mastered:
+        text = f"틀린 단어를 모두 해결했어요! 🎉 (지금까지 {mastered}개)"
+    else:
+        text = "아직 틀린 단어가 없어요. 퀴즈에서 틀린 단어가 여기에 저절로 모여요."
+    embed = discord.Embed(title="📒 오답노트", description=text, color=COLOR_NOTES)
+    return embed, lasting_view([quiz_button("퀴즈 풀기")])
+
+
 def masked(label: str, url: str) -> str:
     """디스코드 마스크 링크. 쓸 수 없는 주소면 빈 문자열을 돌려줍니다."""
     url = secure_url(url)
@@ -275,7 +294,7 @@ def build_search_pick_embed(
             f"`{w['word_name']} [{w['category']}]`" if repeated else f"`{w['word_name']}`" for w in words
         )
         embed.add_field(name=label, value=names[:1024], inline=False)
-    embed.set_footer(text="아래 메뉴에서 고르면 수형 삽화 · 설명 카드가 나에게만 열려요 🤟")
+    embed.set_footer(text="아래 메뉴에서 고르면 수어 그림 · 설명 카드가 나에게만 열려요")
     return embed
 
 
@@ -296,7 +315,7 @@ def build_bookmark_page_embed(
         description="\n".join(lines),
         color=COLOR_BOOKMARK,
     )
-    embed.set_footer(text="최근에 담은 순서 · 빼려면 /단어장저장 에서 같은 단어를 한 번 더 🤟")
+    embed.set_footer(text="최근에 담은 순서 · 빼려면 /단어장저장 에서 같은 단어를 한 번 더")
     return embed
 
 
@@ -329,7 +348,7 @@ def build_notes_page_embed(
         color=COLOR_NOTES,
     )
     embed.set_footer(
-        text=f"많이 틀린 순 · 복습으로 해결한 단어 {mastered}개 · /복습퀴즈 로 하나씩 해결해 봐요 🤟"
+        text=f"많이 틀린 순 · 지금까지 해결한 단어 {mastered}개 · 퀴즈에서 맞히면 여기서 빠져요"
     )
     return embed
 
@@ -572,7 +591,7 @@ class SignQuizView(discord.ui.View):
         )
         if outcome.granted and outcome.user is not None:
             reward_line = (
-                f"✨ 포인트 **+{REWARD_POINTS}** · 경험치 **+{REWARD_EXP}** "
+                f"✨ {reward_text(REWARD_POINTS, REWARD_EXP, bold=True)} "
                 f"(오늘 보상 {outcome.used_today}/{MAX_DAILY_QUIZ_REWARDS}회)\n"
                 f"현재 포인트 {outcome.user['points']} · 경험치 {outcome.user['exp']}"
             )
@@ -581,19 +600,15 @@ class SignQuizView(discord.ui.View):
             reward_line = SAVE_FAILED_NOTICE
         else:
             # 상한선 도달: 보상은 0이지만 학습 기록은 _record 에서 이미 남겼습니다.
-            reward_line = (
-                f"🎯 오늘의 퀴즈 보상 상한선"
-                f"({MAX_DAILY_QUIZ_REWARDS}/{MAX_DAILY_QUIZ_REWARDS}회)에 달성하여 "
-                "보상 없이 학습 기록만 남습니다.\n"
-                "내일 다시 도전하면 보상을 받을 수 있어요! 🌙"
-            )
+            limit = MAX_DAILY_QUIZ_REWARDS
+            reward_line = f"오늘 퀴즈 보상은 다 받았어요. ({limit}/{limit}회) 학습 기록은 계속 쌓여요."
         return f"🎉 정답이에요! — {self._answer_label()}", f"{praise}\n{reward_line}"
 
     def _wrong_message(self, chosen: QuizChoiceButton, outcome: QuizOutcome) -> tuple[str, str]:
         return (
             f"😅 아쉬워요! — 정답은 {self._answer_label()}",
             f"고르신 답은 **{chosen.label}** 였어요.\n"
-            "손 모양을 한 번 더 따라 해 보고 다시 도전해 봐요! 💪\n"
+            "아래 설명을 보고 손 모양을 한 번 더 따라 해 봐요!\n"
             f"{notes_notice(outcome)}",
         )
 
@@ -680,23 +695,17 @@ class ReviewQuizView(SignQuizView):
                 "이 단어는 방금 다른 문제에서 이미 해결됐어요. (해결 1번에 보상은 1번만 드려요)",
             )
 
-        headline = (
-            f"🎉 **{self.answer['word_name']}** 단어를 완벽히 복습하여 마스터했습니다! "
-            "(오답노트에서 해결됨)"
-        )
+        headline = "전에 틀렸던 단어를 맞혀서 오답노트에서 뺐어요."
         if outcome.granted and outcome.user is not None:
             reward_line = (
-                f"✨ 포인트 **+{REVIEW_REWARD_POINTS}** · 경험치 **+{REVIEW_REWARD_EXP}** "
+                f"✨ {reward_text(REVIEW_REWARD_POINTS, REVIEW_REWARD_EXP, bold=True)} "
                 f"(오늘 복습 보상 {outcome.used_today}/{MAX_DAILY_REVIEW_REWARDS}회)\n"
                 f"현재 포인트 {outcome.user['points']} · 경험치 {outcome.user['exp']}"
             )
         else:
             # 상한선 도달: 해결 처리는 됐고 보상만 0 입니다.
-            reward_line = (
-                f"🎯 오늘의 복습 보상 상한선"
-                f"({MAX_DAILY_REVIEW_REWARDS}/{MAX_DAILY_REVIEW_REWARDS}회)에 달성하여 "
-                "보상 없이 학습 기록만 남습니다."
-            )
+            limit = MAX_DAILY_REVIEW_REWARDS
+            reward_line = f"오늘 복습 보상은 다 받았어요. ({limit}/{limit}회) 학습 기록은 계속 쌓여요."
         done = "\n오답노트를 모두 비웠어요! 🎉" if outcome.open_notes == 0 else ""
         return f"🏆 복습 성공! — {self._answer_label()}", f"{headline}\n{reward_line}{done}"
 
@@ -704,7 +713,7 @@ class ReviewQuizView(SignQuizView):
         return (
             f"😅 아쉬워요! — 정답은 {self._answer_label()}",
             f"고르신 답은 **{chosen.label}** 였어요.\n"
-            "아래 설명과 영상으로 한 번 더 익혀 봐요! 💪\n"
+            "아래 설명과 영상으로 한 번 더 익혀 봐요!\n"
             f"{self._still_open_notice(outcome)}",
         )
 
@@ -742,7 +751,7 @@ class NotesPaginatorView(SignPaginatorView):
     """
     /오답노트 목록. 페이지 버튼 아래 '자세히 보기' 메뉴로 단어 카드를 엽니다.
     카드는 고른 사람에게만 새 메시지로 열리고(ephemeral), 목록은 그대로 남습니다.
-    메뉴도 페이지 버튼과 함께 마지막 조작 NOTES_PAGINATOR_TIMEOUT(180초) 뒤 잠깁니다.
+    메뉴도 페이지 버튼과 함께 잠기고, [복습 시작] 은 그 뒤에도 눌립니다.
     """
 
     def __init__(
@@ -756,7 +765,6 @@ class NotesPaginatorView(SignPaginatorView):
             owner,
             page_count(len(words), NOTES_PAGE_SIZE),
             render_page,
-            timeout=NOTES_PAGINATOR_TIMEOUT,
         )
         self.words = words
         self.photos = photos
@@ -902,7 +910,7 @@ class SearchCardView(discord.ui.View):
         await self.cog.show_search_word(interaction, word_id)
 
     async def on_timeout(self) -> None:
-        self.pick_select.disabled = True  # 링크 버튼은 그대로 둡니다
+        close_controls(self)
         try:
             if self._last_interaction is not None:
                 await self._last_interaction.edit_original_response(view=self)
@@ -949,8 +957,8 @@ class SignLanguage(commands.Cog, name="수어"):
         self, interaction: discord.Interaction, word: Row, *, title: str, footer: str = ""
     ) -> None:
         """
-        단어 카드(수형 삽화 · 설명 · 영상/사전 버튼)를 나에게만 보이는 메시지로 보냅니다.
-        /문장수어 의 '📚 관련 단어 수형 보기'가 bot.get_cog("수어") 로 불러 씁니다.
+        단어 카드(수어 그림 · 설명 · 영상/사전 버튼)를 나에게만 보이는 메시지로 보냅니다.
+        /문장수어 의 '📚 관련 단어 수어 그림 보기'가 bot.get_cog("수어") 로 불러 씁니다.
         (cogs 끼리 import 하지 않고, 사진 캐시 · 400 재전송도 이 Cog 의 것을 그대로 씁니다)
         ⚠️ interaction 은 이미 응답(defer 등)한 상태여야 합니다. followup 으로 보냅니다.
         """
@@ -1097,29 +1105,29 @@ class SignLanguage(commands.Cog, name="수어"):
 
         embed, content = build_word_embed(
             word,
-            title=f"🤟 오늘의 수어 : {word['word_name']} [{word['category']}]",
+            title=f"{word['word_name']} [{word['category']}]",
             color=COLOR_DAILY,
         )
 
         if claimed:
             embed.description = (
                 f"🎯 **출석 완료!** 🔥 연속 **{user['streak']}일차**\n"
-                f"✨ 포인트 **+{DAILY_POINTS}** · 경험치 **+{DAILY_EXP}** "
-                f"(현재 {user['points']}점 · {user['exp']}exp)"
+                f"✨ {reward_text(DAILY_POINTS, DAILY_EXP, bold=True)} "
+                f"(현재 포인트 {user['points']} · 경험치 {user['exp']})"
             )
         else:
             embed.description = (
-                f"오늘의 수어를 이미 확인하셨어요! (오늘 배운 단어: **{word['word_name']}**)\n"
-                f"🔥 연속 **{user['streak']}일차** · 출석 보상은 하루에 한 번만 드려요 😊"
+                f"오늘 출석은 이미 했어요. 🔥 연속 **{user['streak']}일차**\n"
+                "출석 보상은 하루에 한 번이고, 단어는 몇 번이든 다시 볼 수 있어요."
             )
 
         embed.set_footer(
-            text=f"{today:%Y년 %m월 %d일} · {interaction.user.display_name} 님의 오늘 단어예요 🤟"
+            text=f"{today:%Y년 %m월 %d일} · {interaction.user.display_name} 님의 오늘 단어예요"
         )
         photo = await self.photos.attach(embed, word_images(word))
         await send_with_media_fallback(
             interaction.followup.send,
-            embed=embed, view=word_card_view(word), photo=photo, content=content,
+            embed=embed, view=word_card_view(word), photo=photo, content=preview_line("📅 오늘의 수어", word, content),
         )
 
     # ── /수어검색 ────────────────────────────────────────────────
@@ -1247,7 +1255,7 @@ class SignLanguage(commands.Cog, name="수어"):
     ) -> None:
         """검색 결과 1건을 바로 상세 카드로. (다른 단어가 있으면 카드 아래 메뉴로)"""
         embed, content = build_word_embed(
-            word, title=f"🔍 수어 검색 : {word['word_name']} [{word['category']}]", color=COLOR_SEARCH,
+            word, title=f"{word['word_name']} [{word['category']}]", color=COLOR_SEARCH,
         )
         if via_alias:
             embed.description = (
@@ -1268,11 +1276,10 @@ class SignLanguage(commands.Cog, name="수어"):
             )
         else:
             view = word_card_view(word)
-        embed.set_footer(text="다른 단어도 찾아볼까요? /수어검색 🤟")
         photo = await self.photos.attach(embed, word_images(word))
         message = await send_with_media_fallback(
             interaction.followup.send,
-            embed=embed, view=view, photo=photo, content=content, wait=True,
+            embed=embed, view=view, photo=photo, content=preview_line("🔍 수어 검색", word, content), wait=True,
         )
         if isinstance(view, SearchCardView):
             view.message = message
@@ -1302,7 +1309,6 @@ class SignLanguage(commands.Cog, name="수어"):
         await self.send_word_card(
             interaction, word,
             title=f"🔍 수어 검색 : {word['word_name']} [{word['category']}]",
-            footer="검색 결과에서 고른 단어예요 · 다른 단어도 찾아볼까요? /수어검색 🤟",
         )
 
     @search_sign.autocomplete("분류")
@@ -1363,7 +1369,7 @@ class SignLanguage(commands.Cog, name="수어"):
         return found[:25]
 
     # ── /수어퀴즈 ────────────────────────────────────────────────
-    @app_commands.command(name="수어퀴즈", description="수어 동작을 보고 알맞은 단어를 골라 보세요!")
+    @app_commands.command(name="수어퀴즈", description="수어 동작을 보고 알맞은 단어를 골라 보세요! (나만 보여요)")
     @app_commands.checks.cooldown(1, COOLDOWN_SECONDS)
     async def sign_quiz(self, interaction: discord.Interaction) -> None:
         # 퀴즈 카드는 부른 사람에게만 보여 채널 도배를 막습니다. (ephemeral)
@@ -1425,7 +1431,7 @@ class SignLanguage(commands.Cog, name="수어"):
             title="🧩 수어 퀴즈!",
             intro="🔁 **복습 문제!** 오답노트에 있던 단어가 나왔어요.\n" if is_review else "",
             footer=(
-                f"정답 시 포인트 +{REWARD_POINTS} · 경험치 +{REWARD_EXP}"
+                f"맞히면 {reward_text(REWARD_POINTS, REWARD_EXP)}"
                 f" · 보상은 하루 {MAX_DAILY_QUIZ_REWARDS}회까지"
             ),
         )
@@ -1458,14 +1464,8 @@ class SignLanguage(commands.Cog, name="수어"):
         _, mastered = await self.db.count_notes(user_id)
 
         if not words:
-            embed = discord.Embed(
-                title="📒 오답노트", description=NOTES_EMPTY_MESSAGE, color=COLOR_NOTES
-            )
-            embed.set_footer(
-                text=f"지금까지 복습으로 해결한 단어 {mastered}개 🏆" if mastered
-                else "/수어퀴즈 에서 틀린 단어가 여기에 자동으로 모여요 🤟"
-            )
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            embed, view = empty_notes_card(mastered)
+            await interaction.followup.send(embed=embed, view=view, ephemeral=True)
             return
 
         owner_name = interaction.user.display_name
@@ -1478,14 +1478,13 @@ class SignLanguage(commands.Cog, name="수어"):
                 owner_name=owner_name, total=len(words), mastered=mastered, offset=offset,
             )
 
-        # 마지막 조작 후 NOTES_PAGINATOR_TIMEOUT(180초)가 지나면 버튼 · 메뉴가 모두 잠깁니다.
         view = NotesPaginatorView(interaction.user, words, render_page, self.photos)
         await view.start(interaction, ephemeral=True)
 
     # ── /복습퀴즈 ────────────────────────────────────────────────
     @app_commands.command(
         name="복습퀴즈",
-        description="오답노트에 담긴 단어만 골라 다시 풀어요. 맞히면 오답노트에서 해결돼요!",
+        description="오답노트에 담긴 단어만 골라 다시 풀어요. 맞히면 오답노트에서 해결돼요! (나만 보여요)",
     )
     @app_commands.checks.cooldown(1, COOLDOWN_SECONDS)
     async def review_quiz(self, interaction: discord.Interaction) -> None:
@@ -1501,17 +1500,15 @@ class SignLanguage(commands.Cog, name="수어"):
         notes = await self.db.get_user_wrong_words(interaction.user.id, limit=None)
         if not notes:
             # 미해결 오답이 없으면 퀴즈를 만들지 않고 바로 안내합니다.
-            embed = discord.Embed(
-                title="📒 복습 퀴즈", description=NOTES_EMPTY_MESSAGE, color=COLOR_NOTES
-            )
-            embed.set_footer(text="/수어퀴즈 에서 틀린 단어가 생기면 여기서 다시 풀 수 있어요 🤟")
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            _, mastered = await self.db.count_notes(interaction.user.id)
+            embed, view = empty_notes_card(mastered)
+            await interaction.followup.send(embed=embed, view=view, ephemeral=True)
             return None
 
         playable = [w for w in notes if has_quiz_media(w)]
         if not playable:
             await interaction.followup.send(
-                "오답노트 단어 중에 문제로 보여 드릴 수어 사진·영상이 있는 단어가 없어요 😢\n"
+                "오답노트 단어 중에 문제로 보여 드릴 수어 그림이나 영상이 있는 단어가 없어요.\n"
                 "`/오답노트` 의 사전 링크로 먼저 복습해 보세요!",
                 ephemeral=True,
             )
@@ -1532,8 +1529,8 @@ class SignLanguage(commands.Cog, name="수어"):
                 f"(지금까지 **{answer['wrong_count']}번** 틀린 단어)\n"
             ),
             footer=(
-                f"맞히면 오답노트에서 해결 · 포인트 +{REVIEW_REWARD_POINTS} · "
-                f"경험치 +{REVIEW_REWARD_EXP} · 보상은 하루 {MAX_DAILY_REVIEW_REWARDS}회까지"
+                f"맞히면 오답노트에서 해결 · {reward_text(REVIEW_REWARD_POINTS, REVIEW_REWARD_EXP)}"
+                f" · 보상은 하루 {MAX_DAILY_REVIEW_REWARDS}회까지"
             ),
         )
         embed.color = COLOR_NOTES
@@ -1542,10 +1539,10 @@ class SignLanguage(commands.Cog, name="수어"):
     # ── /단어장저장 ──────────────────────────────────────────────
     @app_commands.command(
         name="단어장저장",
-        description="수어 단어를 내 단어장에 담습니다. 이미 담긴 단어면 단어장에서 뺍니다.",
+        description="수어 단어를 내 단어장에 담습니다. 이미 담긴 단어면 단어장에서 뺍니다. (나만 보여요)",
     )
     @app_commands.describe(
-        단어명="담을(또는 뺄) 단어 — 입력하면 후보가 떠요. 뜻이 여러 개인 단어는 후보에서 골라 주세요."
+        단어명="담을(또는 뺄) 단어 — 입력하면 후보가 떠요. 이름이 같은 단어는 후보에서 분야를 보고 골라 주세요."
     )
     @app_commands.checks.cooldown(1, COOLDOWN_SECONDS)
     async def bookmark_save(
@@ -1630,7 +1627,7 @@ class SignLanguage(commands.Cog, name="수어"):
         return [suggestion(w, name) for w, name in found]
 
     # ── /수어단어장 ──────────────────────────────────────────────
-    @app_commands.command(name="수어단어장", description="내 단어장에 담아 둔 수어 단어를 모아 봅니다.")
+    @app_commands.command(name="수어단어장", description="내 단어장에 담아 둔 수어 단어를 모아 봅니다. (나만 보여요)")
     @app_commands.checks.cooldown(1, COOLDOWN_SECONDS)
     async def bookmark_list(self, interaction: discord.Interaction) -> None:
         # 나만 보이는 메시지. 중복 응답·만료(10062)면 아무것도 하지 않고 끝냅니다.

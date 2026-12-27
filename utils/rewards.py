@@ -55,6 +55,12 @@ LESSON_EXP = 10
 EXP_PER_LEVEL = 100
 
 
+def reward_text(points: int, exp: int, *, bold: bool = False) -> str:
+    """보상 표기를 한 가지로 맞춥니다. ('포인트 +10 · 경험치 +15')"""
+    mark = "**" if bold else ""
+    return f"포인트 {mark}+{points}{mark} · 경험치 {mark}+{exp}{mark}"
+
+
 def level_progress(exp: int) -> tuple[int, int]:
     """
     경험치로 레벨을 계산합니다. 반환: (레벨, 이번 레벨에서 쌓은 경험치)

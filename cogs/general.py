@@ -26,6 +26,7 @@ from utils.rewards import (
     SENTENCE_EXP,
     SENTENCE_POINTS,
     level_progress,
+    reward_text,
 )
 
 log = logging.getLogger(__name__)
@@ -37,19 +38,20 @@ COOLDOWN_MESSAGE = f"조교가 조금 바빠요! {COOLDOWN_SECONDS:g}초 후에 
 
 # /안녕 안내판 - 일반 유저용 명령어를 갈래별로 모았습니다. (임베드 필드 1칸 = 최대 1024자)
 HELP_TEXT = (
-    "**🤟 수어 학습**\n"
-    "`/오늘의수어` — 나에게 맞춘 오늘의 단어 & 출석 체크\n"
-    "`/수어검색` — 단어 · 분야 조건으로 수어 사전 검색\n"
+    "**📖 수어 학습**\n"
+    "`/오늘의수어` — 나에게 맞춘 오늘의 단어 · 출석 체크\n"
+    "`/수어검색` — 단어나 분야로 수어 사전 찾기 (카드의 **[📌 단어장에 담기]** 로 모으기)\n"
     "\n**🧩 퀴즈 & 복습**\n"
     "`/수어퀴즈` — 수어 퀴즈 풀기 (틀린 단어는 오답노트에 자동 저장)\n"
-    "`/오답노트` · `/복습퀴즈` — 틀린 단어 모아 보기 · 다시 풀어 해결하기\n"
-    "`/단어장저장` · `/수어단어장` — 나만의 단어장에 담고 모아 보기\n"
+    "`/오답노트` · `/복습퀴즈` — 틀린 단어 모아 보기 · 다시 풀기 (맞히면 빠져요)\n"
+    "`/단어장저장` · `/수어단어장` — 내 단어장에 담기 · 모아 보기\n"
     "**수업 복습** — 수업 단어를 1 · 3 · 7일 뒤 채널에서 함께 복습 (**[복습 시작]** 버튼)\n"
     "\n**📜 문장 수어 · 실전 회화**\n"
     "`/문장수어` — 속담 · 명언 · 일상/VRChat 회화를 수어 어순으로 옮기고 스레드에서 토론하기\n"
     "\n**👤 개인 프로필**\n"
     "`/내정보` — 내 레벨 · 포인트 · 연속 출석일 · 오늘 퀴즈 보상 확인\n"
-    "`/내기록삭제` — 봇에 저장된 내 기록 모두 지우기"
+    "`/내기록삭제` — 봇에 저장된 내 기록 모두 지우기\n"
+    "\n💬 저는 `/명령어` 와 버튼으로만 움직여요. 답장이나 멘션에는 대답하지 못해요."
 )
 
 # /내정보 설정
@@ -98,12 +100,12 @@ def build_profile_embed(
     embed.add_field(
         name="🎖️ 레벨 · 🧪 경험치",
         value=(
-            f"레벨 **{level}** · 경험치 **{exp}** exp\n"
-            f"`{bar}` 다음 레벨까지 **{EXP_PER_LEVEL - gained}** exp"
+            f"레벨 **{level}** · 경험치 **{exp}**\n"
+            f"`{bar}` 다음 레벨까지 경험치 **{EXP_PER_LEVEL - gained}**"
         ),
         inline=False,
     )
-    embed.add_field(name="🪙 보유 포인트", value=f"**{points}** pt", inline=True)
+    embed.add_field(name="🪙 보유 포인트", value=f"**{points}**", inline=True)
     embed.add_field(name="🔥 연속 출석", value=streak_text(user, today), inline=True)
     embed.add_field(
         name="📚 단어장",
@@ -121,10 +123,10 @@ def build_profile_embed(
     embed.add_field(
         name="✍️ 오늘 문장 수어",
         value="참여 완료 ✅\n토론 스레드도 둘러봐요!" if sentence_done
-              else f"아직이에요\n`/문장수어` 참여 시 +{SENTENCE_POINTS}pt · +{SENTENCE_EXP}exp",
+              else f"아직이에요\n`/문장수어` 참여하면 {reward_text(SENTENCE_POINTS, SENTENCE_EXP)}",
         inline=True,
     )
-    embed.set_footer(text="경험치는 /오늘의수어 출석 · /수어퀴즈 정답 · /문장수어 참여로 쌓여요 🤟")
+    embed.set_footer(text="경험치는 /오늘의수어 출석 · 퀴즈 정답 · 수업 복습 · /문장수어 참여로 쌓여요")
     return embed
 
 
@@ -140,7 +142,7 @@ class General(commands.Cog, name="기본"):
         await interaction.response.defer()  # ← 3초 타임아웃 방지
 
         embed = discord.Embed(
-            title="🤟 안녕하세요! 보조선생님 이미숫입니다",
+            title="👋 안녕하세요! 보조선생님 이미숫입니다",
             description=(
                 "한국대학교 한국수어연구학 조교 **이미숫**이에요. 만나서 반갑습니다!\n"
                 "오늘도 한 단어씩, 천천히 같이 익혀 봐요."
@@ -148,7 +150,6 @@ class General(commands.Cog, name="기본"):
             color=discord.Color.from_rgb(255, 183, 77),
         )
         embed.add_field(name="📚 이런 걸 할 수 있어요", value=HELP_TEXT, inline=False)
-        embed.set_footer(text="궁금한 게 있으면 언제든 불러 주세요! 🤟")
         await interaction.followup.send(embed=embed)
 
     # ── /내정보 ──────────────────────────────────────────────────

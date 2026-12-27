@@ -100,7 +100,7 @@ class DeleteMyRecordsView(discord.ui.View):
 
         # 마지막 백업 뒤에 DB 가 사라지면 이 로그가 유일한 근거입니다. (VM 로그는 4주 보관)
         log.warning("🗑️ 내 기록 삭제: user=%s", self.user_id)
-        lines = ["저장된 학습 기록을 모두 지웠어요. 다시 시작하고 싶을 땐 언제든 불러 주세요! 🤟"]
+        lines = ["저장된 학습 기록을 모두 지웠어요. 다시 시작하고 싶을 땐 `/오늘의수어` 부터 해 보세요."]
         if self.has_submissions:
             lines.append(THREAD_NOTICE)
         await interaction.edit_original_response(

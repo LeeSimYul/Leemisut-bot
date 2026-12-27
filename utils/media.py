@@ -334,7 +334,8 @@ class Photo:
     filename: str  # 'sign.jpg' 처럼 확장자까지
 
     def to_file(self) -> discord.File:
-        return discord.File(io.BytesIO(self.data), filename=self.filename)
+        # 설명은 늘 같은 말로 둡니다. (단어를 적으면 퀴즈의 답이 드러납니다)
+        return discord.File(io.BytesIO(self.data), filename=self.filename, description="수어 동작 그림")
 
 
 class PhotoError(Exception):

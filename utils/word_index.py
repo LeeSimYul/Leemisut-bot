@@ -4,7 +4,7 @@ utils/word_index.py
 
 ■ 어디에 쓰나요?
     - 시드 문장의 관련 단어 연결 (utils/sentence_seed.py 의 words → sign_sentences.related_word_ids)
-    - 유저가 제출한 수어문에서 단어를 뽑아 '🔎 내가 쓴 단어 수형 확인하기' 메뉴로 보여 주기
+    - 유저가 제출한 수어문에서 단어를 뽑아 '🔎 내가 쓴 단어 수어 그림 보기' 메뉴로 보여 주기
 
 ■ 이렇게 찾습니다 (앞 단계에서 찾으면 뒤 단계는 보지 않습니다)
     1. 대표 단어명(word_name)이 같은 단어

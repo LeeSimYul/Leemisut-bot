@@ -50,7 +50,7 @@ from utils.lesson import (
 )
 from utils.media import Photo, link_buttons, replacing_photo, secure_url, send_with_media_fallback
 from utils.quiz import build_choices
-from utils.rewards import LESSON_EXP, LESSON_POINTS
+from utils.rewards import LESSON_EXP, LESSON_POINTS, reward_text
 from utils.word_card import (
     add_full_text_field,
     has_quiz_media,
@@ -129,7 +129,7 @@ def finishers_text(count: int) -> str:
 def build_lesson_card(label: str, words: Sequence[Row]) -> discord.Embed:
     lines = [f"`{n}.` **{w['word_name']}** [{w['category']}]" for n, w in enumerate(words, 1)]
     embed = discord.Embed(title=f"📚 {plain(label)}", description="\n".join(lines), color=COLOR_LESSON)
-    embed.set_footer(text=f"{REVIEW_DAYS_TEXT}일 뒤 낮 {REVIEW_HOUR}시에 이 채널에서 함께 복습해요 🤟")
+    embed.set_footer(text=f"{REVIEW_DAYS_TEXT}일 뒤 낮 {REVIEW_HOUR}시에 이 채널에서 함께 복습해요")
     return embed
 
 
@@ -146,7 +146,7 @@ def build_review_card(lessons: Sequence[Row], word_count: int, today: date) -> d
         description=(
             f"{' · '.join(parts)}\n단어 **{word_count}개**{size}\n\n"
             "문제는 **나에게만** 보이고, 멈췄다가 다시 눌러도 이어져요.\n"
-            f"끝까지 풀면 +{LESSON_POINTS} pt · +{LESSON_EXP} exp (하루 한 번)"
+            f"끝까지 풀면 {reward_text(LESSON_POINTS, LESSON_EXP)} (하루 한 번)"
         ),
         color=COLOR_LESSON,
     )
@@ -184,13 +184,13 @@ class StartButton(discord.ui.DynamicItem[discord.ui.Button], template=r"lesson:s
 
 
 class LessonWordSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"lesson:word:(?P<id>\d+)"):
-    """수업 카드의 [📚 수형 보기] 메뉴 → 고른 단어 카드를 나에게만"""
+    """수업 카드의 [📚 수어 그림 보기] 메뉴 → 고른 단어 카드를 나에게만"""
 
     def __init__(self, lesson_id: int, options: list[discord.SelectOption]) -> None:
         super().__init__(
             discord.ui.Select(
                 custom_id=f"lesson:word:{lesson_id}",
-                placeholder="📚 단어를 골라 수형 보기 (나에게만 보여요)",
+                placeholder="📚 단어를 골라 수어 그림 보기 (나에게만 보여요)",
                 options=options,
             )
         )
@@ -518,7 +518,7 @@ class LessonQuizView(discord.ui.View):
         if self.unsaved:
             lines.append(f"⚠️ 저장하지 못한 답이 {self.unsaved}개 있어요. {RESUME_HINT}")
         elif result is not None and result.granted:
-            lines.append(f"✨ 포인트 **+{LESSON_POINTS}** · 경험치 **+{LESSON_EXP}**")
+            lines.append(f"✨ {reward_text(LESSON_POINTS, LESSON_EXP, bold=True)}")
         elif result is not None and result.finished:
             lines.append("오늘의 수업 복습 보상은 이미 받아서 학습 기록만 남겼어요.")
         if self.more and not self.unsaved:

@@ -7,7 +7,7 @@ utils/paginator.py
 ■ 페이지는 render_page(페이지 번호) 로 필요할 때 한 장씩 만듭니다.
   단어 3,000개짜리 목록도 전부 미리 불러오지 않고, 한 번 만든 페이지는 기억해 둡니다.
 ■ 명령어를 실행한 사람만 버튼을 누를 수 있습니다.
-■ 마지막 조작 후 60초가 지나면 버튼이 모두 잠깁니다. (disabled=True)
+■ 마지막 조작 후 5분이 지나면 버튼이 모두 잠기고 '시간이 지나 닫혔어요' 라고 알려 줍니다.
 ■ 페이지마다 달라지는 컴포넌트(예: /오답노트 '자세히 보기' 메뉴)는 하위 클래스에서
   on_page_change() 를 덮어써서 맞춥니다. 한 페이지뿐이면 이동 버튼만 빼고 그 컴포넌트는 남깁니다.
 
@@ -22,11 +22,11 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
-from utils.buttons import is_lasting
+from utils.buttons import CLOSED_TEXT, close_controls
 
 log = logging.getLogger(__name__)
 
-PAGINATOR_TIMEOUT = 60.0  # 초 - 마지막 조작 후 이 시간이 지나면 버튼이 잠깁니다
+PAGINATOR_TIMEOUT = 300.0  # 초 - 마지막 조작 후 이 시간이 지나면 버튼이 잠깁니다
 
 # 페이지 번호(0부터)를 받아 그 페이지의 임베드를 돌려주는 함수
 PageRenderer = Callable[[int], Awaitable[discord.Embed]]
@@ -153,11 +153,10 @@ class SignPaginatorView(discord.ui.View):
         return False
 
     async def on_timeout(self) -> None:
-        """마지막 조작 후 timeout(기본 60초)이 지나면 버튼 · 메뉴를 모두 잠급니다."""
+        """마지막 조작 후 timeout(기본 5분)이 지나면 버튼 · 메뉴를 잠그고, 닫힌 까닭을 그 자리에 적습니다."""
         async with self._lock:
-            for item in self.children:
-                if isinstance(item, (discord.ui.Button, discord.ui.Select)) and not is_lasting(item):
-                    item.disabled = True
+            close_controls(self)
+            self.page_indicator.label = CLOSED_TEXT
             try:
                 if self._last_interaction is not None:
                     await self._last_interaction.edit_original_response(view=self)
