@@ -238,13 +238,14 @@ def run_dump(url: str, password: str | None, target: Path) -> None:
     binary = shutil.which("pg_dump")
     if binary is None:
         raise BackupError(
-            "pg_dump 를 찾지 못했습니다. VM 에서 postgresql-client-17 을 설치해 주세요. (README '운영 → 백업')"
+            "pg_dump 를 찾지 못했습니다. VM 에서 sudo apt install postgresql-client 를 실행해 주세요. "
+            "(README '운영 → 백업')"
         )
     major = pg_major_version()
     if major is not None and major < REQUIRED_PG_MAJOR:
         raise BackupError(
             f"pg_dump {major} 은(는) 운영 DB(PostgreSQL {REQUIRED_PG_MAJOR})보다 낮아 백업을 거부당합니다. "
-            f"postgresql-client-{REQUIRED_PG_MAJOR} 을 설치해 주세요."
+            f"postgresql-client {REQUIRED_PG_MAJOR} 이상을 설치해 주세요."
         )
     env = os.environ.copy()
     if password:
@@ -266,7 +267,7 @@ def run_dump(url: str, password: str | None, target: Path) -> None:
     if result.returncode != 0:
         message = result.stderr.strip()[:500]
         if "server version" in message:
-            message += f"\n→ postgresql-client-{REQUIRED_PG_MAJOR} 을 설치해 주세요."
+            message += f"\n→ postgresql-client {REQUIRED_PG_MAJOR} 이상을 설치해 주세요."
         raise BackupError(f"pg_dump 실패 (코드 {result.returncode}): {message}")
 
 

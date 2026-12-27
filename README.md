@@ -328,11 +328,11 @@ systemctl list-timers leemisut-backup                     # 다음 실행 시각
 ```
 
 ### 백업 · 복구 훈련
-백업에는 서버(PostgreSQL 17)보다 낮지 않은 `pg_dump` 가 필요합니다. 우분투 기본 저장소의 버전이 낮으면 PostgreSQL 공식(PGDG) 저장소에서 `postgresql-client-17` 을 설치해 주세요.
+백업에는 서버(PostgreSQL 17)보다 낮지 않은 `pg_dump` 가 필요합니다. 운영 VM(Ubuntu 26.04)은 기본 저장소의 `postgresql-client` 가 18 이라 그대로 설치하면 됩니다. 기본 버전이 17 보다 낮은 우분투(24.04 이하)에서는 PostgreSQL 공식(PGDG) 저장소를 먼저 추가해 주세요.
 
 ```bash
-sudo apt install -y postgresql-common && sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
-sudo apt install -y postgresql-client-17
+# 우분투 24.04 이하만: sudo apt install -y postgresql-common && sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+sudo apt update && sudo apt install -y postgresql-client && pg_dump --version
 cd ~/Leemisut-bot && venv/bin/python scripts/backup_db.py          # 지금 한 번 백업 → backups/leemisut_<시각>.dump
 venv/bin/python scripts/backup_db.py --verify backups/leemisut_<시각>.dump   # 목차 확인
 journalctl -u leemisut-backup -n 30                                 # 타이머 실행 결과

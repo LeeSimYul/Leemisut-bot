@@ -86,7 +86,9 @@ async def test_claim_daily_rewards_once_per_day(db) -> None:
     assert user2["points"] == user["points"] == 10
 
 
-async def test_quiz_reward_respects_daily_cap(db) -> None:
+async def test_quiz_reward_respects_daily_cap(db, monkeypatch) -> None:
+    # 기록 시각도 today 와 같은 날로 고정합니다. (안 그러면 테스트를 돌리는 날짜에 따라 결과가 달라집니다)
+    monkeypatch.setattr("database._now_iso", lambda: "2026-12-19T03:00:00.000000+00:00")
     word = (await db.search_words("", limit=1))[0]
     today = date(2026, 12, 19)
     results = [
@@ -96,6 +98,13 @@ async def test_quiz_reward_respects_daily_cap(db) -> None:
     granted = [r[0] for r in results]
     assert granted == [True, True, False]
     assert results[-1][1] == 2  # 오늘 사용한 보상 횟수는 상한에서 멈춤
+
+    # 한국 시간 자정(UTC 15시)을 넘기면 상한이 새로 시작됩니다
+    monkeypatch.setattr("database._now_iso", lambda: "2026-12-19T15:00:00.000000+00:00")
+    granted_next, used, _ = await db.record_quiz_reward(
+        7, word["word_id"], date(2026, 12, 20), points=5, exp=5, max_daily_rewards=2
+    )
+    assert granted_next is True and used == 1
 
 
 async def test_quiz_wrong_accumulates_in_notes(db) -> None:

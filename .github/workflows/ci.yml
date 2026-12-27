@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.10: VM 이 Ubuntu 22.04 기본 Python 일 때 대비 · 3.13: 최신
-        python: ["3.10", "3.13"]
+        # 3.14: 운영 VM(Ubuntu 26.04) 기본 Python · 3.10: Ubuntu 22.04 로 옮길 때 대비
+        python: ["3.10", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
