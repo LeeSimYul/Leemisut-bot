@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from utils.rewards import EXP_PER_LEVEL, level_progress
-from cogs.sentences import QUESTION_PROMPT_WH, clean_submission, discussion_intro, format_gloss
+from cogs.sentences import NEGATION_PROMPT, QUESTION_PROMPT_WH, clean_submission, discussion_intro, format_gloss
 from utils.sentence_seed import ALL_SENTENCES, validate
 
 
@@ -30,7 +30,18 @@ def test_format_gloss_keeps_a_phrase_in_one_box() -> None:
     assert not any("_" in format_gloss(s.ksl_gloss) for s in ALL_SENTENCES)
 
 
+def test_format_gloss_shows_both_when_there_are_two_ways() -> None:
+    assert format_gloss("다시 천천히 | 다시 천천히 부탁") == "`다시` `천천히`\n**또는** `다시` `천천히` `부탁`"
+    assert format_gloss("가다 / 오다 | 보다") == "**①** `가다`\n**②** `오다`\n**또는** `보다`"
+    assert not any("|" in format_gloss(s.ksl_gloss) for s in ALL_SENTENCES)
+
+
 def test_seed_sentences_are_valid_and_unique() -> None:
     validate(ALL_SENTENCES)  # 번호 중복 · 분류 · 난이도 · 빈 칸
     ids = [s.id for s in ALL_SENTENCES]
     assert len(ids) == len(set(ids)) and all(i < 1000 for i in ids)  # 1000 이상은 DB 직접 입력용
+
+
+def test_negative_sentences_ask_about_negation() -> None:
+    cards = {s.id: {"ksl_gloss": s.ksl_gloss, "korean_text": s.korean_text, "category": s.category} for s in ALL_SENTENCES}
+    assert all(NEGATION_PROMPT in discussion_intro(cards[i]) for i in (37, 91, 95))

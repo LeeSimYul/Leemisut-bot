@@ -10,7 +10,7 @@ import pytest
 from cogs import sentences as module
 from cogs.sentences import CHOICE_ALL, Sentences
 from utils.expressions import CATEGORY_META
-from utils.sentence_seed import ALL_SENTENCES, CATEGORIES, DAILY_CATEGORIES, REVIEW_PENDING, SEED_SENTENCES
+from utils.sentence_seed import ALL_SENTENCES, CATEGORIES, DAILY_CATEGORIES, RETIRED, REVIEW_PENDING, SEED_SENTENCES
 
 
 @pytest.fixture
@@ -36,6 +36,20 @@ async def test_sentences_wait_until_they_are_reviewed(cog, db) -> None:
     assert ready <= {int(row["id"]) for row in await db.get_sentences()}
     assert not REVIEW_PENDING & {int(row["id"]) for row in await db.get_sentences()}
     assert not REVIEW_PENDING & set(cog._sentences)
+
+
+async def test_retired_sentences_do_not_come_out_but_old_cards_still_work(cog, monkeypatch) -> None:
+    """이미 카드로 나간 문장은 DB 에 남겨 예전 카드의 버튼과 제출 기록을 지키고, 새 카드에만 내지 않습니다."""
+    assert RETIRED and RETIRED <= {s.id for s in SEED_SENTENCES}
+    number = min(RETIRED)
+    category = (await cog.get_sentence(number))["category"]
+    neighbour = next(s for i, s in cog._sentences.items() if s["category"] == category and i not in RETIRED)
+    cog._sentences = {number: cog._sentences[number], int(neighbour["id"]): neighbour}
+    for choice in (category, CHOICE_ALL):
+        assert {int((await cog.pick(1, choice))["id"]) for _ in range(20)} == {int(neighbour["id"])}
+    cog._sentences.pop(int(neighbour["id"]))
+    assert await cog.pick(1, category) is None and await cog.pick(1, CHOICE_ALL) is None
+    assert await cog.get_sentence(number) is not None
 
 
 async def test_random_card_is_daily_two_times_out_of_three(cog, monkeypatch: pytest.MonkeyPatch) -> None:

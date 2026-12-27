@@ -66,7 +66,7 @@ from utils.expressions import (
 )
 from utils.interactions import ERROR_MESSAGE, run_safely, send_error, send_private
 from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS, reward_text
-from utils.sentence_seed import DAILY_CATEGORIES, SEED_SENTENCES
+from utils.sentence_seed import DAILY_CATEGORIES, HIDDEN, SEED_SENTENCES
 from utils.word_index import WordIndex, WordMatch, tokenize
 
 log = logging.getLogger(__name__)
@@ -119,7 +119,7 @@ DISCUSSION_OPENING = (
 )
 DISCUSSION_CLOSING = "카드의 **[✍️ 내 수어문 작성하기]** 로 내 어순을 올리거나, 여기에 바로 댓글을 남겨도 좋아요."
 QUESTION_WORDS = ("무엇", "어디", "누구", "언제", "왜", "어떻게", "몇", "얼마")
-NEGATION_WORDS = ("아니다", "없다", "못하다", "안", "않다", "안되다")
+NEGATION_WORDS = ("아니다", "없다", "필요없다", "못하다", "불가능", "안", "않다", "안되다")
 QUESTION_PROMPT_WH = "❓ 의문사가 들어간 질문이에요. 의문사를 어디에 두고 어떤 표정으로 물어보면 자연스러울까요?"
 QUESTION_PROMPT_YN = "❓ 예/아니오로 답하는 질문이에요. 눈썹과 턱의 움직임으로 질문을 어떻게 나타낼 수 있을까요?"
 NEGATION_PROMPT = "🙅 부정 표현이 들어 있어요. 고개를 좌우로 흔드는 동작은 어느 단어와 함께하면 좋을까요?"
@@ -155,7 +155,9 @@ def clean_submission(text: str) -> str:
 
 
 def format_gloss(gloss: str) -> str:
-    """'나 말 가다 / 너 말 오다' → 절마다 한 줄, 단어마다 칸을 나눠 보여 줍니다. ('할_수_있다' 는 한 칸)"""
+    """'나 말 가다 / 너 말 오다' → 절마다 한 줄, 단어마다 칸을 나눠 보여 줍니다. ('할_수_있다' 는 한 칸 · '|' 는 '또는')"""
+    if "|" in gloss:
+        return "\n**또는** ".join(format_gloss(way) for way in gloss.split("|"))
     clauses = [clause.strip() for clause in gloss.split("/") if clause.strip()]
     lines = []
     for index, clause in enumerate(clauses):
@@ -533,15 +535,16 @@ class Sentences(commands.Cog, name=COG_NAME):
         if not self._sentences:
             await self._reload_quietly()
         last = self._last_shown.get(channel_id or 0)
+        ready = [s for s in self._sentences.values() if int(s["id"]) not in HIDDEN]
         if category == CHOICE_ALL:
             # 갈래를 먼저 고르게 뽑아, 문장이 많은 갈래만 자주 나오지 않게 합니다.
-            categories = sorted({s["category"] for s in self._sentences.values()})
+            categories = sorted({s["category"] for s in ready})
             if not categories:
                 return None
             wants_daily = random.random() < DAILY_PROBABILITY
             side = [c for c in categories if (c in DAILY_CATEGORIES) == wants_daily]
             category = random.choice(side or categories)
-        pool = [s for s in self._sentences.values() if s["category"] == category]
+        pool = [s for s in ready if s["category"] == category]
         if not pool:
             return None
         sentence = random.choice([s for s in pool if int(s["id"]) != last] or pool)
