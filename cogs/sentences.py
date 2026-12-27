@@ -52,7 +52,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from database import Database, Row
-from utils.interactions import ERROR_MESSAGE, run_safely, send_error
+from utils.interactions import ERROR_MESSAGE, run_safely, send_error, send_private
 from utils.rewards import SENTENCE_EXP, SENTENCE_POINTS
 from utils.sentence_seed import SEED_SENTENCES
 from utils.word_index import WordIndex, WordMatch
@@ -563,9 +563,7 @@ class Sentences(commands.Cog, name=COG_NAME):
 
         sentence = await self.pick(interaction.channel_id, 카테고리.value if 카테고리 else CHOICE_ALL)
         if sentence is None:
-            await interaction.followup.send(
-                "그 갈래에는 아직 문장이 없어요! 🥲 다른 갈래로 골라 주세요.", ephemeral=True
-            )
+            await send_private(interaction, "그 갈래에는 아직 문장이 없어요. 다른 갈래로 골라 주세요.")
             return
 
         words = await self.db.get_words_by_ids(related_ids(sentence))

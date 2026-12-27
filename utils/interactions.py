@@ -7,6 +7,7 @@ run_safely 로 감싸면 로그를 남기고 누른 사람에게만 알립니다
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Awaitable
 from typing import Any
@@ -27,6 +28,18 @@ async def send_error(interaction: discord.Interaction, message: str = ERROR_MESS
             await interaction.response.send_message(message, ephemeral=True)
     except discord.HTTPException:
         log.warning("오류 안내 메시지를 보내지 못했습니다.")
+
+
+async def send_private(interaction: discord.Interaction, message: str, **kwargs: Any) -> None:
+    """
+    공개로 미룬(defer) 명령에서 나에게만 보이는 안내로 끝낼 때 씁니다. 아직 아무것도 보내지 않았을 때만 부르세요.
+
+    공개로 미루면 첫 followup 은 ephemeral=True 여도 '생각 중…' 자리를 채우며 모두에게 보입니다.
+    그래서 그 자리를 먼저 지웁니다. (지우지 못해도 안내는 보냅니다)
+    """
+    with contextlib.suppress(discord.HTTPException):
+        await interaction.delete_original_response()
+    await interaction.followup.send(message, ephemeral=True, **kwargs)
 
 
 async def run_safely(interaction: discord.Interaction, action: str, coro: Awaitable[Any]) -> None:

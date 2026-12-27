@@ -58,6 +58,7 @@ import logging
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -85,6 +86,7 @@ from utils.buttons import (
     save_button,
 )
 from utils.hangul import josa
+from utils.interactions import send_private
 from utils.media import (
     BUTTON_URL_LIMIT,
     PhotoFetcher,
@@ -146,8 +148,8 @@ SAVE_FAILED_NOTICE = (
     "잠시 후 다시 도전해 주세요!"
 )
 
-# /단어장저장 자동완성 후보를 고르면 들어오는 값 ('#단어ID') - 동음이의어를 정확히 구분합니다.
-BOOKMARK_ID_PATTERN = re.compile(r"#(\d{1,19})")
+# 자동완성 후보를 고르면 들어오는 값 ('#단어ID') - 동음이의어를 정확히 구분합니다. (/단어장저장 · /수어검색)
+WORD_ID_PATTERN = re.compile(r"#(\d{1,19})")
 
 # 연타 방지: 유저당 COOLDOWN_SECONDS 초에 1회 (명령어마다 따로 계산)
 COOLDOWN_SECONDS = 3.0
@@ -251,6 +253,13 @@ def search_option(word: Row) -> discord.SelectOption:
         label=f"{word['word_name']} [{word['category']}]"[:100],
         value=str(word["word_id"]),
         description=summarize(word["meaning"], 90)[:100] or None,
+    )
+
+
+def suggestion(word: Row, name: str) -> app_commands.Choice[str]:
+    """단어 한 건을 정확히 가리키는 자동완성 후보. (값은 '#단어ID')"""
+    return app_commands.Choice(
+        name=f"{name} [{word['category']}] — {summarize(word['meaning'], 30)}"[:100], value=f"#{word['word_id']}"
     )
 
 
@@ -1076,9 +1085,8 @@ class SignLanguage(commands.Cog, name="수어"):
         # 유저마다 다른 단어를 배정합니다. (유저 ID + 날짜) % 전체 단어 수
         word = await self.db.get_daily_word_for_user(interaction.user.id, today)
         if word is None:
-            await interaction.followup.send(
-                "앗, 아직 등록된 수어 단어가 없어요! 🥲 `/수어전체동기화` 로 단어를 채워 주세요.",
-                ephemeral=True,
+            await send_private(
+                interaction, "아직 등록된 수어 단어가 없어요. 관리자에게 `/수어전체동기화` 를 부탁해 주세요."
             )
             return
 
@@ -1127,11 +1135,10 @@ class SignLanguage(commands.Cog, name="수어"):
     async def search_sign(
         self, interaction: discord.Interaction, 단어명: str = "", 분류: str = ""
     ) -> None:
-        # 공개 메시지. 중복 응답·만료(10062)면 아무것도 하지 않고 끝냅니다.
-        if not await safe_defer(interaction):
-            return
-
         keyword, category = 단어명.strip(), 분류.strip()
+        # 공개 메시지. (조건이 비었으면 안내만 하므로 나에게만) 중복 응답·만료(10062)면 아무것도 하지 않고 끝냅니다.
+        if not await safe_defer(interaction, ephemeral=not (keyword or category)):
+            return
         if not keyword and not category:
             categories = await self.db.get_all_categories()
             sample = " · ".join(f"`{name}`" for name, _ in categories[:8]) or "(없음)"
@@ -1143,15 +1150,24 @@ class SignLanguage(commands.Cog, name="수어"):
             )
             return
 
+        # 자동완성에서 고른 단어 ('#단어ID') 는 고르기 화면 없이 바로 엽니다.
+        picked: Row | None = None
+        if match := WORD_ID_PATTERN.fullmatch(keyword):
+            picked = await self.db.get_word_by_id(int(match.group(1)))
+            if picked is None:
+                await send_private(interaction, MISSING_WORD_MESSAGE)
+                return
+            keyword, category = picked["word_name"], ""
+
         conditions = " · ".join(
             part for part in (f"단어명 `{keyword}`" if keyword else "",
                               f"분류 `{category}`" if category else "") if part
         )
 
         # 1) 단어명이 정확히 같은 단어 → 없으면 다른 이름(동의어)이 같은 단어
-        exact: list[Row] = []
+        exact: list[Row] = [picked] if picked is not None else []
         via_alias = False
-        if keyword:
+        if keyword and not exact:
             exact = await self.db.search_words_exact(keyword, category)
             if not exact:
                 exact = await self.db.search_words_by_alias(keyword, category)
@@ -1159,7 +1175,7 @@ class SignLanguage(commands.Cog, name="수어"):
         total = await self.db.count_words_by_filter(keyword, category)  # 부분 일치 전체
 
         if not exact and total == 0:
-            await self._send_no_result(interaction, keyword, conditions)
+            await self._send_no_result(interaction, keyword, category, conditions)
             return
 
         # 2) 검색어가 들어간 다른 단어 (정확히 같은 단어는 빼고 메뉴 한 개 분량만)
@@ -1179,8 +1195,11 @@ class SignLanguage(commands.Cog, name="수어"):
 
         if exact:
             # 3) 같은 이름의 여러 수어 (동음이의어 · 다의어)
-            subject = f"'{keyword}'{josa(keyword, '을', '를')} 다른 이름으로 가진" if via_alias else "동일한 이름의"
-            description = f"{subject} 여러 수어가 있어요. 찾으시는 의미를 선택해 주세요:"
+            subject = f"'{keyword}'{josa(keyword, '을', '를')} 다른 이름으로 가진" if via_alias else "이름이 같은"
+            description = (
+                f"{subject} 수어가 {len(exact)}개 있어요. **[분야]** 를 보고 골라 주세요.\n"
+                "메뉴의 작은 글씨는 뜻이 아니라 손동작 설명이에요."
+            )
             if others:
                 description += (
                     f"\n🔍 '{keyword}'{josa(keyword, '이', '가')} 들어간 다른 단어 **{others_total}**개는 "
@@ -1194,7 +1213,7 @@ class SignLanguage(commands.Cog, name="수어"):
             view = SearchPickView(
                 self, interaction.user, total=len(exact), load_page=load_exact,
                 title=f"🔍 수어 검색 : {keyword}", description=description, label="🗂️ 같은 이름의 수어",
-                placeholder="🔍 찾으시는 의미를 선택해 주세요 (나에게만 보여요)",
+                placeholder="🔍 분야를 보고 골라 주세요 (나에게만 보여요)",
                 extra=others, extra_placeholder=f"🔍 '{keyword}'{josa(keyword, '이', '가')} 들어간 다른 단어",
             )
             await view.start(interaction)
@@ -1259,28 +1278,26 @@ class SignLanguage(commands.Cog, name="수어"):
             view.message = message
 
     async def _send_no_result(
-        self, interaction: discord.Interaction, keyword: str, conditions: str
+        self, interaction: discord.Interaction, keyword: str, category: str, conditions: str
     ) -> None:
         """결과 0건: 안내 + 국립국어원 한국수어사전 검색 링크 버튼."""
-        message = (
-            f"{conditions} 조건에 맞는 수어를 찾지 못했어요 🥲\n"
-            "단어의 일부만 넣어 보시거나, 분류를 비워 두고 다시 찾아 보세요!"
-        )
+        hints = ["단어의 일부만 넣어"] if keyword else []
+        if category:
+            hints.append("분류를 비워 두고" if keyword else "분류를 후보에서 골라")
+        message = f"{conditions} 조건에 맞는 수어를 찾지 못했어요.\n{', 또는 '.join(hints)} 다시 찾아보세요."
         view = discord.utils.MISSING
         url = secure_url(SLDICT_SEARCH_URL.format(keyword=quote(keyword)), limit=BUTTON_URL_LIMIT) if keyword else ""
         if url:
-            message += "\n이미숫 사전에 아직 없는 단어일 수 있어요. 국립국어원 한국수어사전에서 직접 찾아볼 수도 있어요 👇"
+            message += "\n이미숫 사전에 아직 없는 단어일 수도 있어요. 국립국어원 한국수어사전에서도 찾아보세요 👇"
             view = discord.ui.View(timeout=None)
             view.add_item(discord.ui.Button(label="국립국어원 한국수어사전에서 찾기", emoji="🔎", url=url))
-        await interaction.followup.send(message, view=view, ephemeral=True)
+        await send_private(interaction, message, view=view)
 
     async def show_search_word(self, interaction: discord.Interaction, word_id: int) -> None:
         """검색 결과 메뉴에서 고른 단어 카드를 고른 사람에게만 보냅니다. (응답을 미룬 뒤에 부름)"""
         word = await self.db.get_word_by_id(word_id)
         if word is None:
-            await interaction.followup.send(
-                "이 단어는 사전에서 찾을 수 없어요 🥲 (사전이 새로 동기화됐을 수 있어요)", ephemeral=True
-            )
+            await interaction.followup.send(MISSING_WORD_MESSAGE, ephemeral=True)
             return
         await self.send_word_card(
             interaction, word,
@@ -1310,27 +1327,24 @@ class SignLanguage(commands.Cog, name="수어"):
     async def word_autocomplete(
         self, interaction: discord.Interaction, current: str
     ) -> list[app_commands.Choice[str]]:
-        """입력 중인 글자로 시작하는 단어를 후보로 띄웁니다."""
+        """
+        입력 중인 글자가 들어간 단어를 후보로 띄웁니다.
+        이름이 하나뿐이면 단어명을, 동음이의어 · 다른 이름으로 찾은 단어면 '#단어ID' 를 값으로 넘깁니다.
+        """
         if not current.strip():
             return []
         try:
-            words = await self.db.search_words(current, limit=25)
+            found = await self._suggest_words(current)
         except Exception:
             log.exception("단어 자동완성 조회 실패")
             return []
 
-        seen: set[str] = set()
-        choices: list[app_commands.Choice[str]] = []
-        for w in words:
-            if w["word_name"] in seen:  # 선택값이 같으므로 한 번만 노출
-                continue
-            seen.add(w["word_name"])
-            choices.append(
-                app_commands.Choice(
-                    name=f"{w['word_name']} ({w['category']})"[:100], value=w["word_name"]
-                )
-            )
-        return choices
+        same_name = Counter(w["word_name"] for w, _ in found)
+        return [
+            app_commands.Choice(name=f"{name} [{w['category']}]"[:100], value=w["word_name"])
+            if name == w["word_name"] and same_name[name] == 1 else suggestion(w, name)
+            for w, name in found
+        ]
 
     async def _suggest_words(self, current: str) -> list[tuple[Row, str]]:
         """
@@ -1568,7 +1582,7 @@ class SignLanguage(commands.Cog, name="수어"):
             await interaction.followup.send("담을 단어를 입력해 주세요! ✏️", ephemeral=True)
             return None
 
-        if match := BOOKMARK_ID_PATTERN.fullmatch(text):
+        if match := WORD_ID_PATTERN.fullmatch(text):
             word = await self.db.get_word_by_id(int(match.group(1)))
             if word is None:
                 await interaction.followup.send(
@@ -1613,13 +1627,7 @@ class SignLanguage(commands.Cog, name="수어"):
             log.exception("단어장 자동완성 조회 실패")
             return []
 
-        return [
-            app_commands.Choice(
-                name=f"{name} [{w['category']}] — {summarize(w['meaning'], 30)}"[:100],
-                value=f"#{w['word_id']}",
-            )
-            for w, name in found
-        ]
+        return [suggestion(w, name) for w, name in found]
 
     # ── /수어단어장 ──────────────────────────────────────────────
     @app_commands.command(name="수어단어장", description="내 단어장에 담아 둔 수어 단어를 모아 봅니다.")
